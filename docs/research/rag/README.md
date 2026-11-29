@@ -16,7 +16,8 @@
 | 2 | [CHANGELOG.md](CHANGELOG.md) | **버전별 패치노트** — `v0.2`부터 `v0.5.3`까지 변경·검증·결정 이력 |
 | 3 | [ROADMAP.md](ROADMAP.md) | **개발 로드맵** — EXP-08 블라인드 평가 및 **v0.5.4 실제 RAG 모듈 구현 계획** |
 | 4 | [current/v0.5.3/](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) | **최신 실험 계획 및 1·2단계 결과 보고서** |
-| 5 | [handoff/](handoff/rag-agent-handoff.md) | **T5 Agent 연동 인계 자료** (계약, 안전 경계, Preview/Fast Handoff) |
+| 5 | [handoff/](handoff/rag-agent-handoff.md) | **T5 Agent 및 백엔드 시연 인계 자료** (1페이지 설치 가이드, 계약, 안전 경계) |
+| 6 | [SOURCE_LICENSES.md](SOURCE_LICENSES.md) | **승인 의료 문헌 4종 라이선스·공유·DB·AI API 처리 권한 검토** |
 
 ---
 
