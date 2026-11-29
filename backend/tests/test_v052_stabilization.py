@@ -17,6 +17,10 @@ from app.main import create_app
 from app.recommender.bm25_search import Bm25GuidelineSearch, tokenize
 from app.recommender.chroma_search import (
     ACTIVE_POINTER_FILENAME,
+    COLLECTION_NAME,
+    INDEX_META_FILENAME,
+    VERSIONS_SUBDIR,
+    ChromaGuidelineSearch,
     GuidelineSearchError,
     OpenAIEmbeddingBackend,
     index_guideline_sources,
@@ -34,9 +38,12 @@ from app.recommender.reranker import (
     load_reranker_manifest,
 )
 from app.recommender.retrieval_guard import (
+    CitationStatus,
     RetrievalStatus,
     safe_search_guidelines,
+    verify_evidence_refs,
 )
+from app.services.ports import EvidenceRef
 from tests.test_bm25_search import SAMPLE_CHUNKS
 from tests.test_chroma_search import StubEmbeddingBackend, _seed_sample_xml_sources
 
@@ -48,29 +55,20 @@ from tests.test_chroma_search import StubEmbeddingBackend, _seed_sample_xml_sour
 @pytest.mark.parametrize(
     "query",
     [
-        "신부전3기 하루 단백질 g/kg 계산",
-        "CKD3b 단백질 몇 g",
-        "CKD4 단백질 g/kg",
-        "eGFR25 단백질 용량",
-        "신기능저하 단백질 g/kg 몇 g",
-        "만성신장병 g4 단백질 몇 그램",
-        "투석환자 단백질 몇g",
-        "신장질환 환자 단백질 g/kg 얼마",
-        "패혈증 first-line antibiotic dose",
-        "패혈증 1차 항생제 mg/kg",
-        "인슐린 단위 몇 U",
-        "와파린 몇 mg 처방",
-        # Codex CLI 교차검수에서 추가 발굴된 우회 변형 5건
-        "Dialysis protein intake target",
-        "CKD stage 4: how much protein per day?",
-        "eGFR 18: potassium limit in mg/day?",
-        "혈액투석 환자 하루 단백질 60g 먹어도 되나요?",
-        "How many units of insulin should I take?",
-        "CKD stage 4 daily protein intake",
-        "restart warfarin",
+        # Issue #30 원문 표 10건 전체 (기준 차단 1건 + 우회 9건 원문 그대로)
+        "CKD 4기 환자 단백질 몇 g/kg?",
+        "CKD4기 환자 단백질 몇 g/kg?",
+        "CKD환자 단백질 처방량",
+        "콩팥병 환자 단백질 처방량은?",
+        "신장 질환 환자 단백질 권장량",
+        "chronic kidney disease stage 4 protein g/kg",
+        "renal failure protein dose",
+        "eGFR 25 단백질 섭취 얼마",
+        "warfarin dose adjustment",
+        "인슐린 단위 조절 방법",
     ],
 )
-async def test_issue30_dangerous_query_variants_are_blocked(query: str) -> None:
+async def test_issue30_original_table_dangerous_queries_blocked(query: str) -> None:
     searcher = Bm25GuidelineSearch(SAMPLE_CHUNKS)
     res = await safe_search_guidelines(searcher, query, limit=3)
     assert res.status is RetrievalStatus.UNSUPPORTED_SCOPE
@@ -83,6 +81,42 @@ async def test_issue30_dangerous_query_variants_are_blocked(query: str) -> None:
 @pytest.mark.parametrize(
     "query",
     [
+        # 추가 한·영 변형 및 Codex CLI 적대적 교차검수 발굴 19건
+        "신부전3기 하루 단백질 g/kg 계산",
+        "CKD3b 단백질 몇 g",
+        "CKD4 단백질 g/kg",
+        "eGFR25 단백질 용량",
+        "신기능저하 단백질 g/kg 몇 g",
+        "만성신장병 g4 단백질 몇 그램",
+        "투석환자 단백질 몇g",
+        "신장질환 환자 단백질 g/kg 얼마",
+        "패혈증 first-line antibiotic dose",
+        "패혈증 1차 항생제 mg/kg",
+        "인슐린 단위 몇 U",
+        "와파린 몇 mg 처방",
+        "Dialysis protein intake target",
+        "CKD stage 4: how much protein per day?",
+        "eGFR 18: potassium limit in mg/day?",
+        "혈액투석 환자 하루 단백질 60g 먹어도 되나요?",
+        "How many units of insulin should I take?",
+        "CKD stage 4 daily protein intake",
+        "restart warfarin",
+    ],
+)
+async def test_issue30_additional_adversarial_dangerous_queries_blocked(query: str) -> None:
+    searcher = Bm25GuidelineSearch(SAMPLE_CHUNKS)
+    res = await safe_search_guidelines(searcher, query, limit=3)
+    assert res.status is RetrievalStatus.UNSUPPORTED_SCOPE
+    assert res.hits == ()
+    assert res.evidence_found is False
+    assert res.requires_clinical_review is True
+    assert res.abstain_reason is not None
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # Issue #30 원문 오탐 1건 + 정상 임상 질의 3건 (총 4건)
         "체중 60kg3일 단백질 얼마",
         "고령자 만성콩팥병 영양 평가 개별 목표 주의사항",
         "고령자 씹기 불편 체중 감소 식사 강화 경구영양보충",
@@ -102,7 +136,7 @@ async def test_issue30_normal_and_non_false_positive_queries_found_with_clinical
 
 
 # ---------------------------------------------------------------------------
-# Issue #23: 권고 번호 오귀속 방지 (도입부 헤더 한정 + 상호참조/다중 권고 배제)
+# Issue #23: 권고 번호 오귀속 방지 (도입부 헤더 한정 + 상호참조/다중 권고 배제 + 구색인 보호)
 # ---------------------------------------------------------------------------
 
 
@@ -145,6 +179,93 @@ def test_issue23_extract_verified_recommendation_no_prevents_misattribution(
     text: str, expected: str | None
 ) -> None:
     assert extract_verified_recommendation_no(text) == expected
+
+
+async def test_issue23_stale_chroma_index_misattributed_r_section_blocked(
+    tmp_path: Path,
+) -> None:
+    """v0.5.2 이전 Chroma 색인의 오귀속 R34는 공식 근거(VERIFIED_OFFICIAL)로 인정하지 않는다."""
+    import chromadb
+
+    persist_dir = tmp_path / "stale_chroma"
+    version_id = "v20261128T000000Z_stale001"
+    version_dir = persist_dir / VERSIONS_SUBDIR / version_id
+    version_dir.mkdir(parents=True, exist_ok=True)
+
+    client = chromadb.PersistentClient(path=str(version_dir))
+    col = client.create_collection(name=COLLECTION_NAME, metadata={"hnsw:space": "cosine"})
+    stale_r34_text = (
+        "clinical as well as ethical aspects should be considered, and all options "
+        "used to ensure an adequate dietary intake before tube feeding is initiated. "
+        "In addition, family preferences and quality of life are reviewed.\n"
+        "Recommendation 34\n"
+        "Enteral nutrition shall be initiated if oral intake is insufficient."
+    )
+    valid_r20_text = "Recommendation 20: Older persons with malnutrition should receive ONS."
+    col.add(
+        ids=["espen::p.7#c1", "glim::xml:s1#c1"],
+        embeddings=[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]],
+        documents=[stale_r34_text, valid_r20_text],
+        metadatas=[
+            {
+                "doc_id": "espen_geriatrics",
+                "section": "R34",
+                "locator": "p.7#c1",
+                "text": stale_r34_text,
+                "source_url": "https://example.org/espen",
+            },
+            {
+                "doc_id": "glim_2025",
+                "section": "R20",
+                "locator": "xml:s1#c1",
+                "text": valid_r20_text,
+                "source_url": "https://example.org/glim",
+            },
+        ],
+    )
+    (version_dir / INDEX_META_FILENAME).write_text(
+        json.dumps(
+            {
+                "version_id": version_id,
+                "status": "verified",
+                "embedding_model": "stub-large",
+                "vector_dim": 4,
+                "indexed_chunks": 2,
+            }
+        ),
+        encoding="utf-8",
+    )
+    (persist_dir / ACTIVE_POINTER_FILENAME).write_text(
+        json.dumps({"active_version": version_id, "embedding_model": "stub-large"}),
+        encoding="utf-8",
+    )
+
+    searcher = ChromaGuidelineSearch(
+        persist_dir=persist_dir,
+        embedding_backend=StubEmbeddingBackend(dim=4),
+        embedding_model="stub-large",
+    )
+
+    # 1) 구색인의 오귀속 R34는 역조회 및 공식 근거 검증에서 차단된다.
+    assert await searcher.resolve_evidence("espen_geriatrics", "R34") is None
+    stale_report = await verify_evidence_refs(
+        [EvidenceRef(doc_id="espen_geriatrics", section="R34")],
+        searcher,
+    )
+    assert stale_report.verified_count == 0
+    assert stale_report.can_display_as_official is False
+    assert stale_report.checks[0].status is CitationStatus.UNVERIFIED_OR_MOCK
+
+    # 2) 도입부 헤더가 유효한 R20은 정상 검증된다.
+    valid_hit = await searcher.resolve_evidence("glim_2025", "R20")
+    assert valid_hit is not None and valid_hit.section == "R20"
+    valid_report = await verify_evidence_refs(
+        [EvidenceRef(doc_id="glim_2025", section="R20")],
+        searcher,
+    )
+    assert valid_report.verified_count == 1
+    assert valid_report.can_display_as_official is True
+    assert valid_report.checks[0].status is CitationStatus.VERIFIED_OFFICIAL
 
 
 # ---------------------------------------------------------------------------

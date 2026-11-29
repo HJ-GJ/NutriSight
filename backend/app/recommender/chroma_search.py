@@ -37,6 +37,7 @@ from app.recommender.rag_sources import (
     EXTRACTOR_VERSION,
     SECTION_ID_VERSION,
     compute_source_hashes,
+    extract_verified_recommendation_no,
     load_guideline_chunks,
     load_source_manifest,
 )
@@ -50,6 +51,7 @@ VERSIONS_SUBDIR = "versions"
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-large"
 DEFAULT_MIN_RELEVANCE_SCORE = 0.50
 _SAFE_VERSION_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_REC_SECTION_RE = re.compile(r"^R\d{1,3}$")
 
 
 def _format_external_error(exc: Exception) -> str:
@@ -692,9 +694,23 @@ class ChromaGuidelineSearch:
         source_url = str(md.get("source_url", "")).strip()
         if not (text and source_url):
             return None
+        resolved_doc_id = str(md["doc_id"]).strip()
+        resolved_section = str(md["section"]).strip()
+        # Issue #23 보호: v0.5.2 이전 Chroma 색인(SECTION_ID_VERSION=v2.0)에 남아 있는
+        # 오귀속 권고 번호(예: espen_geriatrics R34)가 공식 근거로 인정되지 않도록
+        # 역조회 시점에 최신 헤더 검증 기준으로 재확인한다. (v0.5.3 재색인 시 버전 상향 예정)
+        if _REC_SECTION_RE.match(resolved_section):
+            if extract_verified_recommendation_no(text) != resolved_section:
+                logger.warning(
+                    "오래된 Chroma 색인의 미검증 권고 번호 인용 차단: "
+                    "doc_id=%s, section=%s (v0.5.2 헤더 기준 불일치)",
+                    resolved_doc_id,
+                    resolved_section,
+                )
+                return None
         return GuidelineHit(
-            doc_id=str(md["doc_id"]).strip(),
-            section=str(md["section"]).strip(),
+            doc_id=resolved_doc_id,
+            section=resolved_section,
             text=text,
             source_url=source_url,
         )

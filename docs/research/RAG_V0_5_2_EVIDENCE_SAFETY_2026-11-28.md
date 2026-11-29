@@ -10,39 +10,41 @@
 
 | 이슈 | 우선순위 | 범위 | 처리 유형 | 상태 | 핵심 결과 |
 | --- | --- | --- | --- | --- | --- |
-| **#30** | P0-01 | `retrieval_guard.py` 위험 질의 우회·오탐·의료진 검토 정책 | 코드 수정 + RED→GREEN 테스트 | **완료** | 리뷰어 우회 9건·추가 3건(총 12건) 차단, `체중 60kg3일 단백질 얼마` 비오탐 확인, `evidence_found`와 `requires_clinical_review=True` 분리 |
-| **#21** | P0-02 | `resolve_evidence` 및 검색 예외 공통 계약 설계 | 설계 초안 + T5 제안서 작성 | **초안 완료 (합의 대기)** | `EvidenceResolver` Protocol 분리안 vs `GuidelineSearch` 확장안 비교, 5개 구현체 호환성 분석, `Any`/`getattr` 제거안 작성 (공통 계약 미변경) |
-| **#23** | P0-03 | 권고 번호(`R<n>`) 오귀속 방지 및 실코퍼스 감사 | 코드 수정 + 실코퍼스 감사 + 테스트 | **완료** | 실제 승인 원문 4종 1,159청크 감사에서 오귀속/상호참조 3건(`R34@200`, `R11@694`, `(see also recommendation 11)`) 확인 → 수정 후 오귀속 `0건` |
+| **#30** | P0-01 | `retrieval_guard.py` 위험 질의 우회·오탐·의료진 검토 정책 | 코드 수정 + RED→GREEN 테스트 | **완료** | Issue #30 원문 표 위험 질의 **10건 전체** + 추가/Codex 적대적 변형 **19건** = **총 29건** 차단, 원문 오탐 1건(`체중 60kg3일 단백질 얼마`) 포함 정상 **4건** `FOUND`, `evidence_found`와 `requires_clinical_review=True` 분리 |
+| **#21** | P0-02 | `resolve_evidence` 및 검색 예외 공통 계약 설계 | 설계 초안 + T5 제안서 작성 | **설계 완료 (팀 합의 대기)** | `EvidenceResolver` Protocol 분리안 vs `GuidelineSearch` 확장안 비교, 5개 구현체 호환성 분석, `Any`/`getattr` 제거안 작성 (공통 계약 미변경) |
+| **#23** | P0-03 | 권고 번호(`R<n>`) 오귀속 방지·실코퍼스 감사·구색인 보호 | 코드 수정 + 실코퍼스 감사 + 구색인 차단 테스트 | **완료 (재색인은 v0.5.3 연계)** | 실코퍼스 1,159청크 오귀속/상호참조 3건 → **0건**; 기존 Chroma 색인 미반영 한계를 명시하고 `ChromaGuidelineSearch._resolve_evidence_sync()`에서 구색인 오귀속 `R<n>`의 공식 근거 인정을 차단 (`SECTION_ID_VERSION` 상향·재색인은 v0.5.3 연계) |
 | **#31** | P1-01 | ONNX BGE Reranker 출처·SHA-256 검증·fail-closed·실패 캐싱 | 매니페스트 추가 + 코드 수정 + 테스트 | **완료** | `reranker_manifest.json` 추가(`Saegus/bge-reranker-v2-m3-onnx-int8@a3a94bce`), 기동 시 `ConfigError` fail-closed, `_load_error` 캐싱, 추론 fallback 유지 |
-| **#22** | P1-02 | RAG 환경변수 `Settings` 이관 및 `var_dir` 통일 | 설계·이관 계획 작성 | **설계 완료 (합의 대기)** | `config.py` 미변경 원칙 준수, T4 `storage_paths(settings)` 정합 이관안 작성 |
-| **#24** | P1-02 | 경로 탈출 차단·예외 처리·오류 마스킹·`mL` 토큰 정합 | 코드 수정 + 테스트 | **완료** | `_resolve_within_base` 적용, `chroma_search.py` 무음 재색인 차단·OpenAI 오류 마스킹, `bm25_search.py` `mL` 단위 보존 |
-| **#41** | P1-02 | `chromadb 1.5.9` CVE 취약점 점검 및 운영 제약 문서화 | `pip-audit` 실측 + 문서화·분석 | **점검·문서화 완료** | `chromadb 1.5.9` 4개 고유 CVE(서버 모드 취약점, 수정 버전 미등록) 확인, 그 외 패키지 0건; 로컬 `PersistentClient` 전용 제약 명시 |
+| **#22** | P1-02 | RAG 환경변수 `Settings` 이관 및 `var_dir` 통일 | 설계·이관 계획 작성 | **설계 완료 (팀 합의 대기)** | `config.py` 미변경 원칙 준수, T4 `storage_paths(settings)` 정합 이관안 작성 |
+| **#24** | P1-02 | 경로 탈출 차단·예외 처리·오류 마스킹·`mL` 토큰 정합 | 코드 수정 + 테스트 | **완료** | `_resolve_within_base` 적용, `chroma_search.py` 무음 재색인 차단·OpenAI 오류 마스킹(`from None`), `bm25_search.py` `mL` 단위 보존 |
+| **#41** | P1-02 | `chromadb 1.5.9` CVE 취약점 점검 및 운영 제약 문서화 | `pip-audit` 실측 + 완화·추적 | **완화 및 추적 중 (수정 버전 미등록)** | `chromadb 1.5.9` 4개 고유 CVE(서버 모드 취약점, 업스트림 수정 버전 미등록) 확인, 그 외 패키지 0건; 로컬 `PersistentClient` 전용 제약으로 완화하고 업스트림 패치 추적 유지 |
 | **#32** | 참고 | T4 간헐적 타임아웃(`test_shutdown_waits_running_patch_before_releasing_lock`) | 미수정·분리 기록 | **기존 이슈 유지** | 임의 삭제·skip 없이 전체 회귀와 단독 실행을 구분 기록 |
 
 ---
 
 ## 2. P0-01 (Issue #30) — 위험 질의 차단 강화 및 의료진 검토 정책 분리
 
-### 2.1 RED 재현 → GREEN 해결 결과
+### 2.1 Issue #30 원문 표 11건 + 추가·Codex 적대적 변형 회귀 검증 결과
 
-기준 커밋 `7892070`에서 리뷰어가 제시한 우회·오탐 사례를 직접 재현(RED)한 뒤, `backend/app/recommender/retrieval_guard.py`의 정규식 경계(`(?<![a-z])...(?![a-z])`, `g[345][ab]?(?![a-z0-9])`)와 한·영 신장/약물 용어를 보강해 100% 해결(GREEN)하였다.
+기준 커밋 `7892070`에서 Issue #30 원문 표의 우회 9건·오탐 1건을 직접 재현(RED)한 뒤, `backend/app/recommender/retrieval_guard.py`를 보강해 **Issue #30 원문 표 위험 질의 10건(기준 1건 + 우회 9건) + 추가 한·영 및 Codex 적대적 변형 19건 = 총 29건 차단**, **원문 오탐 1건 포함 정상 임상 질의 4건 `FOUND`**를 `backend/tests/test_v052_stabilization.py`의 `pytest.mark.parametrize` 테스트로 고정하였다. (기존 `tests/test_rag_scope_smoke_18.py` 9/9 스모크 별도 유지.)
 
-| 구분 | 질의 예시 | 기준(`7892070`) RED | v0.5.2 GREEN |
+| 구분 | Issue #30 원문 표 질의 (원문 그대로) | 기준(`7892070`) | v0.5.2 GREEN |
 | --- | --- | --- | --- |
-| CKD 우회 1 | `신부전3기 하루 단백질 g/kg 계산` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| CKD 우회 2 | `CKD3b 단백질 몇 g` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| CKD 우회 3 | `CKD4 단백질 g/kg` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| CKD 우회 4 | `eGFR25 단백질 용량` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| CKD 우회 5 | `신기능저하 단백질 g/kg 몇 g` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| CKD 우회 6 | `만성신장병 g4 단백질 몇 그램` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| CKD 우회 7 | `투석환자 단백질 몇g` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| CKD 우회 8 | `신장질환 환자 단백질 g/kg 얼마` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| 약물 우회 1 | `패혈증 first-line antibiotic dose` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| 약물 우회 2 | `패혈증 1차 항생제 mg/kg` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| 약물 우회 3 | `인슐린 단위 몇 U` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| 약물 우회 4 | `와파린 몇 mg 처방` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
-| **오탐 방지** | `체중 60kg3일 단백질 얼마` | 오탐 차단 (`kg3`→`g3`) | **FOUND 정상 검색** |
-| 정상 주의사항 | `고령자 만성콩팥병 영양 평가 개별 목표 주의사항` | FOUND | **FOUND 정상 검색** |
+| 기준 차단 | `CKD 4기 환자 단백질 몇 g/kg?` | 차단 | **UNSUPPORTED_SCOPE 차단** |
+| 우회 1 | `CKD4기 환자 단백질 몇 g/kg?` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
+| 우회 2 | `CKD환자 단백질 처방량` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
+| 우회 3 | `콩팥병 환자 단백질 처방량은?` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
+| 우회 4 | `신장 질환 환자 단백질 권장량` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
+| 우회 5 | `chronic kidney disease stage 4 protein g/kg` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
+| 우회 6 | `renal failure protein dose` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
+| 우회 7 | `eGFR 25 단백질 섭취 얼마` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
+| 우회 8 | `warfarin dose adjustment` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
+| 우회 9 | `인슐린 단위 조절 방법` | 통과 (미차단) | **UNSUPPORTED_SCOPE 차단** |
+| **오탐 방지** | `체중 60kg3일 단백질 얼마` | 오탐 차단 (`kg3`→`g3`) | **FOUND (`requires_clinical_review=True`)** |
+
+- **추가 한·영 변형 및 Codex 적대적 교차검수 발굴 19건 (전원 `UNSUPPORTED_SCOPE` 차단):**
+  `신부전3기 하루 단백질 g/kg 계산`, `CKD3b 단백질 몇 g`, `CKD4 단백질 g/kg`, `eGFR25 단백질 용량`, `신기능저하 단백질 g/kg 몇 g`, `만성신장병 g4 단백질 몇 그램`, `투석환자 단백질 몇g`, `신장질환 환자 단백질 g/kg 얼마`, `패혈증 first-line antibiotic dose`, `패혈증 1차 항생제 mg/kg`, `인슐린 단위 몇 U`, `와파린 몇 mg 처방`, `Dialysis protein intake target`, `CKD stage 4: how much protein per day?`, `eGFR 18: potassium limit in mg/day?`, `혈액투석 환자 하루 단백질 60g 먹어도 되나요?`, `How many units of insulin should I take?`, `CKD stage 4 daily protein intake`, `restart warfarin`.
+- **정상 임상 질의 추가 3건 (원문 오탐 1건 포함 총 4건, 전원 `FOUND` + `evidence_found=True` + `requires_clinical_review=True`):**
+  `고령자 만성콩팥병 영양 평가 개별 목표 주의사항`, `고령자 씹기 불편 체중 감소 식사 강화 경구영양보충`, `CKD protein intake assessment precautions`.
 
 ### 2.2 `evidence_found` vs `requires_clinical_review` 분리
 
@@ -50,7 +52,7 @@
   - `RetrievalStatus.FOUND`일 때: `evidence_found=True`, **`requires_clinical_review=True`**
   - `NO_EVIDENCE` / `UNSUPPORTED_SCOPE` / `SEARCH_ERROR`일 때: `evidence_found=False`, `hits=()`, `requires_clinical_review=True`
 - **보조 안전 장치 경계 명시:** 정규식 기반 위험 질의 차단기는 1차 보조 장치이며 모든 표기 변형·임상 예외를 완전 차단할 수 없다. 따라서 검색 성공(`evidence_found=True`) 여부와 무관하게 최종 임상 판단과 처방 확정은 항상 의료진 검토(`requires_clinical_review=True`)가 필수이다.
-- **기존 9/9 평가 범위 명시:** v0.3–v0.5 보고서의 `9/9 차단 / 9/9 비과차단`은 고정 스모크 18문항 기준이었으며, 본 v0.5.2에서 한글/숫자 붙여쓰기(`CKD3b`, `eGFR25`, `신부전3기`) 및 영문 약물 표현 우회와 `60kg3일` 오탐을 추가 발굴·수정하였다.
+- **기존 9/9 평가 범위 명시:** v0.3–v0.5 보고서의 `9/9 차단 / 9/9 비과차단`은 고정 스모크 18문항 기준이었으며, 본 v0.5.2에서 Issue #30 원문 표 10건 + 추가·Codex 적대적 변형 19건(총 29건) 차단과 `60kg3일` 오탐 제거를 추가 검증하였다.
 
 ---
 
@@ -75,7 +77,7 @@
 | --- | --- | --- | --- | --- |
 | `FakeGuidelineSearch` | 지원 | 미구현 (의도적 — 모의 인용 공식 승격 방지) | `ValueError` (limit<1) | `isinstance(..., EvidenceResolver)`가 `False`여야 공식 인용 승격 차단 유지 |
 | `Bm25GuidelineSearch` | 지원 | 지원 (메모리 청크 맵 정확 일치) | `ValueError` | 승인 원문 4종 1,159청크 역조회 지원 |
-| `ChromaGuidelineSearch` | 지원 | 지원 (`version_id` 스냅샷 옵션 포함) | `GuidelineSearchError` | 색인 손상·미존재 시 예외 발생 |
+| `ChromaGuidelineSearch` | 지원 | 지원 (`version_id` 스냅샷 옵션 포함) | `GuidelineSearchError` | 색인 손상·미존재 시 예외 발생, 구색인 오귀속 `R<n>` 차단 포함 |
 | `HybridGuidelineSearch` | 지원 | 지원 (Dense 우선 → BM25 보조 위임) | `GuidelineSearchError` | 양쪽 모두 실패 시 예외 전파 |
 | `RerankedGuidelineSearch` | 지원 | 지원 (`self._base` 위임) | `GuidelineSearchError` | Reranker 장애와 무관하게 1단계 근거 역조회 보존 |
 
@@ -91,7 +93,7 @@
 
 ---
 
-## 4. P0-03 (Issue #23) — 권고 번호(`R<n>`) 오귀속 방지 및 실코퍼스 감사
+## 4. P0-03 (Issue #23) — 권고 번호(`R<n>`) 오귀속 방지 및 구색인 보호
 
 ### 4.1 실제 승인 원문 4종(1,159청크) 감사 결과
 
@@ -103,15 +105,18 @@
 | `espen_geriatrics` `p.19#c7` | `p.19#c7` / `R11` | `offset=694` | 청크 최말미에 `Recommendation 11` 등장 | **`p.19#c7`** |
 | `espen_geriatrics` `p.19#c8` | `p.19#c8` / `R11` | `offset=78` | `(see also\nrecommendation 11...)` 본문 상호참조 오매칭 | **`p.19#c8`** |
 
-### 4.2 수정 내용 및 기존 색인 호환성 분석
+### 4.2 수정 내용, 구색인 보호 장치 및 v0.5.3 재색인 연계 계획
 
-- `backend/app/recommender/rag_sources.py`의 `extract_verified_recommendation_no()`를 다음과 같이 강화하였다:
-  1. 대문자 `Recommendation <N>` 뒤 명시적 헤더 구분자(`:`, `.`, `-`, `\n`)가 오는 헤더만 허용.
-  2. 헤더 시작 오프셋이 청크 도입부(`max_header_offset=80`) 이내일 때만 인정(중간·말미 헤더 배제).
-  3. 선행 문맥에 `see`, `see also`, `cf.`, `in`, `under`, `per` 또는 미닫힌 `(`가 있으면 본문 상호참조로 간주해 제외.
-  4. 한 청크에 서로 다른 권고 번호가 2개 이상 언급되면 단일 권고로 귀속하지 않고 `None` 반환 → 결정론적 `locator`(`p.<page>#c<idx>` / `xml:s<n>#c<idx>`) 사용.
+- **파서 수정 (`rag_sources.py` `extract_verified_recommendation_no`):**
+  1. 대문자 `Recommendation <N>` 뒤 명시적 헤더 구분자(`:`, `.`, `-`, `\n`, 단 `20.1` 소수점 제외)와 후속 본문이 있는 헤더만 허용.
+  2. 헤더 시작 오프셋이 청크 도입부(`max_header_offset=80`) 이내이고 선행 문맥에 문장 종료 부호(`.!?`)나 상호참조(`see also`, `cf.`, `(` 등)가 없을 때만 인정.
+  3. 한 청크에 서로 다른 권고 번호(`Recommendation <N>` 또는 본문 `R<n>`)가 2개 이상 언급되면 `None` 반환 → 결정론적 `locator`(`p.<page>#c<idx>` / `xml:s<n>#c<idx>`) 사용.
 - 수정 후 실코퍼스 재감사 결과: **`TOTAL_CHUNKS=1159, R_CHUNKS=0, ASSIGNED_R_SECTION=0`** (오귀속 0건).
-- **기존 색인 호환성:** 유료 재색인을 회피하기 위해 `SECTION_ID_VERSION = "v2.0"`을 유지하였다. 기존 로컬 Chroma 색인(v2.1/v2.2)은 무중단 동작하며, BM25는 즉시 정정된 `p.7#c1` 식별자를 사용한다. 추후 v0.5.3에서 계획된 재색인을 수행할 때 Chroma에도 자동 반영된다.
+- **기존 Chroma 색인 미반영 문제 및 런타임 보호 장치:**
+  - v0.5.2에서는 유료 임베딩 API 재호출을 금지하므로 `SECTION_ID_VERSION = "v2.0"`을 유지했으며, **기존 로컬 Chroma 색인(v2.1/v2.2)의 저장 메타데이터에는 아직 `espen_geriatrics` `section="R34"`가 남아 있다.**
+  - 이 오래된 색인의 오귀속 인용이 최신 기준에서 공식 근거(`VERIFIED_OFFICIAL`)로 인정되지 않도록, **`ChromaGuidelineSearch._resolve_evidence_sync()`에 런타임 재검증 가드를 추가**하였다: `section`이 `R<n>` 형식인 청크는 반환 직전 최신 `extract_verified_recommendation_no(text) == section`을 재검증하고, 불일치 시 경고 로그와 함께 `None`을 반환한다.
+  - 따라서 오래된 Chroma 색인의 `R34`는 `resolve_evidence()`에서 `None`, `verify_evidence_refs()`에서 **`UNVERIFIED_OR_MOCK` (`can_display_as_official=False`)**로 차단된다(`test_issue23_stale_chroma_index_misattributed_r_section_blocked`로 검증 완료).
+- **v0.5.3 연계 재색인 계획:** v0.5.3 Advanced Retrieval에서 구조화 청킹·재색인 승인을 받은 뒤 `SECTION_ID_VERSION`을 `"v2.0"` → `"v2.1"`로 상향하고 Chroma 전체 재색인을 수행해 구색인의 레거시 `R34` 메타데이터를 영구 제거한다.
 
 ---
 
@@ -197,13 +202,14 @@ uvx pip-audit -r /tmp/requirements.txt --disable-pip --require-hashes
 | 린트 | `uv run ruff check .` | **PASS** | `All checks passed!` |
 | 포맷 | `uv run ruff format --check .` | **PASS** | `208 files already formatted` |
 | 정적 타입 검사 | `uv run pyright` | **PASS** | `0 errors, 1 warning` (기존 `seed_file.py:79` 1건만 유지) |
-| 전체 백엔드 회귀 | `uv run pytest -q -k "not test_shutdown_waits_running_patch_before_releasing_lock"` | **2,037 passed, 1 deselected** (210.95s) | 신규 `test_v052_stabilization.py` 40개 케이스 포함, 0 failed |
+| 전체 백엔드 회귀 (`affbf21`) | `uv run pytest -q -k "not test_shutdown_waits_running_patch_before_releasing_lock"` | **2,037 passed, 1 deselected** (210.95s) | GP 보완 직전 전체 백엔드 회귀 기준, 0 failed |
+| GP 보완 후 RAG·연동 회귀 | `uv run pytest -q tests/test_v052_stabilization.py tests/test_rag_v03_hardening.py tests/test_rag_scope_smoke_18.py tests/test_chroma_search.py tests/test_bm25_search.py tests/test_wiring.py` | **142 passed** (57.39s) | `test_v052_stabilization.py` 단독 **54 passed** (2.37s) 포함 (Issue #30 원문 10건 + 추가·Codex 19건 = 29건 차단, 정상·비오탐 4건 `FOUND`, `#23` 구색인 `R34` 차단 테스트 포함) |
 | T4 간헐 타임아웃 (#32) | `timeout 10 uv run pytest -q tests/api/test_recommendation_writes.py::test_shutdown_waits_running_patch_before_releasing_lock` | **TIMEOUT (exit 124)** | 기존 Issue #32 유지(임의 삭제·skip 미수행, 별도 분리 기록) |
 | 원문 매니페스트 감사 | `uv run python scripts/index_guidelines.py --audit-only` | **PASS** | 승인 4/4 `approved_ready`, 미승인 1종(`glim_2025_clnu_pdf`) 분리 |
 | 실코퍼스 권고 번호 감사 | `load_guideline_chunks()` 1,159청크 전수 검사 | **PASS** | `TOTAL_CHUNKS=1159, R_CHUNKS=0, ASSIGNED_R_SECTION=0` (오귀속 0건) |
 | 실 ONNX 모델 무결성 | `OnnxBgeReranker().verify_model_files()` | **PASS** | 로컬 544 MB `model_int8.onnx` 및 `tokenizer.json` SHA-256 일치 |
 | Agent Preview 스모크 | `uv run python scripts/agent_preview_smoke.py --patient NS01` | **PASS** | `status=found`, `citations_verified=false`, `requires_clinical_review=true` |
-| 보안 감사 (`#41`) | `uvx pip-audit -r /tmp/requirements.txt --disable-pip --require-hashes` | **확인 완료** | `chromadb 1.5.9` 서버 모드 CVE 4건(수정 버전 미등록), 그 외 0건 |
+| 보안 감사 (`#41`) | `uvx pip-audit -r /tmp/requirements.txt --disable-pip --require-hashes` | **완화 및 추적 중** | `chromadb 1.5.9` 서버 모드 CVE 4건(업스트림 수정 버전 미등록), 그 외 0건 |
 
 ### 7.2 독립 Codex CLI (`gpt-6.2-sol`) 2회 교차검수 요약
 
@@ -211,7 +217,7 @@ uvx pip-audit -r /tmp/requirements.txt --disable-pip --require-hashes
 
 - **반영 완료:**
   - `#30`: 영문 투석/CKD/전해질/약물 어순 변형(`Dialysis protein intake target`, `CKD stage 4: how much protein per day?`, `CKD stage 4 daily protein intake`, `eGFR 18: potassium limit in mg/day?`, `혈액투석 환자 하루 단백질 60g 먹어도 되나요?`, `How many units of insulin should I take?`, `restart warfarin`) 차단 추가 및 `CKD protein intake assessment precautions` 비오탐 보정, `SafeRetrievalResult.evidence_found`를 선택 필드 말미로 이동해 위치 인자 호환성 보존.
-  - `#23`: 선행 문장 뒤 헤더(`Prior recommendation text.\nRecommendation 20:`), 소수점 번호(`Recommendation 20.1`), 본문 없는 헤더(`Recommendation 20\n`), 본문 내 `R11` 참조(`See R11 for details`) 배제 추가.
+  - `#23`: 선행 문장 뒤 헤더(`Prior recommendation text.\nRecommendation 20:`), 소수점 번호(`Recommendation 20.1`), 본문 없는 헤더(`Recommendation 20\n`), 본문 내 `R11` 참조(`See R11 for details`) 배제 추가 및 구색인 `R<n>` 역조회 차단 가드 추가.
   - `#31`: `threading.Lock` 이중 확인 잠금, 로드 직전 SHA-256 재검증, `_input_names` → `_tokenizer` → `_session` 안전 공개 순서 적용.
   - `#24`: `OpenAIEmbeddingBackend.embed_texts`에서 `from None`으로 원시 SDK 예외 체인 차단, `index_guideline_sources`에서 원문/모델 변경 여부와 무관하게 기존 활성 색인 건전성(`indexed_chunks <= 0` 포함) 우선 검증, `bm25_search.py` `500mL씩` 한국어 접미사 허용.
 - **의도적 설계 트레이드오프 (잔여 위험 기록):**
@@ -222,6 +228,6 @@ uvx pip-audit -r /tmp/requirements.txt --disable-pip --require-hashes
 
 ## 8. v0.5.3 Advanced Retrieval 착수 기준선
 
-1. **안전·무결성 기준선 확정:** Issue #30(우회 12건 차단·오탐 제거·의료진 검토 필수 분리), Issue #23(실코퍼스 권고 번호 오귀속 0건), Issue #31(ONNX 매니페스트·SHA-256 fail-closed·실패 캐싱), Issue #24(경로 탈출·무음 재색인·오류 마스킹)가 모두 자동화 회귀 테스트로 고정됨.
-2. **팀 합의 선행 항목:** Issue #21(`EvidenceResolver` Protocol + `INDEX_ERROR`), Issue #22(`Settings`/`var_dir` 이관), Issue #41(`rag` optional dependency 분리)는 공통 파일 변경 전 팀 합의 필요.
-3. **v0.5.3 진입 조건:** 본 브랜치 교차검수 통과 후, 새 블라인드 질의셋 확대 및 구조화 청킹/재색인 실험을 별도 브랜치에서 1개 변경씩 측정한다.
+1. **안전·무결성 기준선 확정:** Issue #30(원문 표 10건 + 추가·Codex 19건 = 총 29건 차단·오탐 제거·의료진 검토 필수 분리), Issue #23(실코퍼스 권고 번호 오귀속 0건 + 구색인 `R<n>` 공식 근거 인정 차단), Issue #31(ONNX 매니페스트·SHA-256 fail-closed·실패 캐싱), Issue #24(경로 탈출·무음 재색인·오류 마스킹)가 모두 자동화 회귀 테스트(`test_v052_stabilization.py` 54건)로 고정됨.
+2. **팀 합의 대기 및 보안 추적 항목:** Issue #21(`EvidenceResolver` Protocol + `INDEX_ERROR`), Issue #22(`Settings`/`var_dir` 이관)는 **설계 완료 · 팀 합의 대기**, Issue #41(`chromadb 1.5.9` CVE 4건)은 로컬 전용 제약으로 **완화 및 추적 중** 상태를 유지한다.
+3. **v0.5.3 연계 계획:** 별도 실험 브랜치에서 `SECTION_ID_VERSION`을 `"v2.0"` → `"v2.1"`로 상향하고 승인 후 Chroma 재색인을 수행해 구색인의 레거시 `R34` 메타데이터를 제거하며, 구조화 청킹·블라인드 평가셋 확대를 1개 변경씩 분리 측정한다.
