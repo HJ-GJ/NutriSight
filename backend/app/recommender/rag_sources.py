@@ -35,9 +35,21 @@ SECTION_ID_VERSION = "v2.0"
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 _VERIFIED_REC_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"(?:^|\n)\s*Recommendation\s+(\d{1,3})\b", re.IGNORECASE),
-    re.compile(r"(?:^|\n)\s*(R\d{1,3})\s*[:.\-]\s+\S"),
+    # 대문자 `Recommendation <N>` 뒤 콜론/마침표(소수점 20.1 제외)/하이픈/줄바꿈이 오는 헤더만 허용
+    # (본문 상호참조 `(see also\nrecommendation 11)` 오매칭 차단)
+    re.compile(r"(?:^|\n)\s*Recommendation\s+(\d{1,3})(?!\.\d)\s*(?:[:.\-]|\n)"),
+    re.compile(r"(?:^|\n)\s*(R\d{1,3})(?!\.\d)\s*[:.\-]\s+\S"),
 )
+_ANY_REC_MENTION_RE = re.compile(
+    r"\bRecommendation\s+(\d{1,3})(?!\.\d)\b",
+    re.IGNORECASE,
+)
+_BARE_R_REF_RE = re.compile(r"(?<![A-Za-z0-9])(R\d{1,3})(?![A-Za-z0-9.])")
+_CROSS_REF_PREFIX_RE = re.compile(
+    r"(?:\b(?:see(?:\s+also)?|cf\.?|refer\s+to|in|under|per)\s*$|\([^)]*$|[.!?])",
+    re.IGNORECASE,
+)
+DEFAULT_MAX_REC_HEADER_OFFSET = 80
 
 
 @dataclass(frozen=True)
@@ -192,6 +204,25 @@ def _validate_file_magic(file_path: Path, expected_format: str) -> bool:
     return _validate_bytes_magic(file_path.read_bytes(), expected_format)
 
 
+def _resolve_within_base(base: Path, relative_path: str) -> Path:
+    """매니페스트의 `relative_path`가 `base` 디렉터리 경계 내부인지 검증한다.
+
+    절대 경로, 상위 경로 탈출(`..`), 외부 심볼릭 링크를 차단한다.
+    """
+    rel = Path(relative_path)
+    if rel.is_absolute():
+        raise ValueError(
+            f"매니페스트 relative_path에 절대 경로는 허용되지 않는다: {relative_path!r}"
+        )
+    base_resolved = base.resolve()
+    target_resolved = (base / rel).resolve()
+    if not target_resolved.is_relative_to(base_resolved):
+        raise ValueError(
+            f"매니페스트 relative_path 경로 탈출 감지: {relative_path!r} (기준: {base_resolved})"
+        )
+    return target_resolved
+
+
 def audit_source_manifest(
     sources_dir: str | Path = DEFAULT_SOURCES_DIR,
     *,
@@ -211,7 +242,7 @@ def audit_source_manifest(
 
     for spec in artifacts:
         manifest_paths.add(spec.relative_path)
-        file_path = base / spec.relative_path
+        file_path = _resolve_within_base(base, spec.relative_path)
         in_readme = (spec.relative_path in readme_paths) if readme_paths else True
         exists = file_path.exists()
         actual_sha: str | None = None
@@ -326,21 +357,58 @@ def chunk_text(text: str, *, chunk_size: int = 900, chunk_overlap: int = 180) ->
     return chunks
 
 
-def extract_verified_recommendation_no(text: str) -> str | None:
-    """원문 텍스트에 명시적으로 검증 가능한 권고 번호(예: Recommendation 20 → R20)만 추출한다.
+def extract_verified_recommendation_no(
+    text: str,
+    *,
+    max_header_offset: int = DEFAULT_MAX_REC_HEADER_OFFSET,
+) -> str | None:
+    """청크 도입부에 명시적 권고 헤더(`Recommendation 20:`/`R20:` 등)가 유일할 때만 추출한다.
 
-    원문에 없는 권고 번호는 절대 생성하지 않는다.
+    오귀속 방지 규칙 (Issue #23):
+    - 청크 중간·말미에 등장하는 권고 헤더(선행 문맥이 다른 권고일 수 있음)는 제외한다.
+    - `(see also recommendation 11)` 같은 본문 상호참조는 제외한다.
+    - 한 청크에 서로 다른 권고 번호가 2개 이상 언급되면 단일 권고로 귀속하지 않고 `None`을 반환해
+      결정론적 위치 식별자(`p.<page>#c<idx>` / `xml:s<n>#c<idx>`)를 사용하도록 한다.
+    - 원문에 없는 권고 번호는 절대 생성하지 않는다.
     """
+    if not text:
+        return None
+
+    mentioned: set[str] = set()
+    for m in _ANY_REC_MENTION_RE.finditer(text):
+        mentioned.add(f"R{m.group(1)}")
+    for m in _BARE_R_REF_RE.finditer(text):
+        mentioned.add(m.group(1).upper())
+    if len(mentioned) > 1:
+        return None
+
     for pat in _VERIFIED_REC_PATTERNS:
-        matches = pat.findall(text)
+        matches = list(pat.finditer(text))
         unique_nums: list[str] = []
-        for raw in matches:
+        for match in matches:
+            raw = match.group(1)
             norm = raw.upper() if raw.upper().startswith("R") else f"R{raw}"
             if norm not in unique_nums:
                 unique_nums.append(norm)
-        # 한 청크 안에 단일 권고 번호가 명확히 존재할 때만 반환
-        if len(unique_nums) == 1:
-            return unique_nums[0]
+        if len(unique_nums) != 1:
+            continue
+
+        first_match = matches[0]
+        # 앞선 줄바꿈을 제외한 실제 헤더 시작 오프셋이 도입부 범위(max_header_offset) 내여야 한다.
+        header_start = first_match.start()
+        while header_start < len(text) and text[header_start] in "\r\n \t":
+            header_start += 1
+        if header_start > max_header_offset:
+            return None
+
+        prefix = text[:header_start]
+        if prefix and _CROSS_REF_PREFIX_RE.search(prefix):
+            return None
+
+        if not text[first_match.end() :].strip():
+            return None
+
+        return unique_nums[0]
     return None
 
 
@@ -568,7 +636,7 @@ def load_guideline_chunks(
             }
             continue
 
-        file_path = base / spec.relative_path
+        file_path = _resolve_within_base(base, spec.relative_path)
         # TOCTOU 방지: 바이트를 단 1회만 읽고 해시 검증 후 동일 바이트 버퍼에서 파싱한다.
         raw_bytes = file_path.read_bytes()
         actual_sha = hashlib.sha256(raw_bytes).hexdigest()

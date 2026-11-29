@@ -13,11 +13,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
+import json
 import logging
 import math
+import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -31,8 +34,28 @@ DEFAULT_BGE_ONNX_MODEL_NAME = "BAAI/bge-reranker-v2-m3 (ONNX INT8)"
 DEFAULT_BGE_ONNX_DIR = (
     Path(__file__).resolve().parents[2] / "var" / "models" / "bge-reranker-v2-m3-onnx-int8"
 )
+DEFAULT_RERANKER_MANIFEST_PATH = Path(__file__).resolve().parent / "reranker_manifest.json"
 DEFAULT_MAX_TOKENS = 512
 DEFAULT_RERANK_CANDIDATES = 10
+
+
+def _compute_file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(65536), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def load_reranker_manifest(
+    manifest_path: str | Path = DEFAULT_RERANKER_MANIFEST_PATH,
+) -> dict[str, Any]:
+    """ONNX Reranker 모델 출처·리비전·SHA-256 매니페스트를 읽는다."""
+    path = Path(manifest_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("required_files"), dict):
+        raise ValueError(f"유효하지 않은 reranker 매니페스트 형식: {path}")
+    return data
 
 
 class RerankStatus(StrEnum):
@@ -94,8 +117,9 @@ class OnnxBgeReranker:
 
     - PyTorch 없이 백엔드 기본 의존성(`onnxruntime`, `tokenizers`, `numpy`)만으로 동작한다.
     - batch size 1로 추론해 결정적 점수와 안정적인 CPU 메모리 사용량을 유지한다.
-    - 모델 파일이나 런타임이 없으면 예외를 던지지 않고
-      `RERANK_UNAVAILABLE`로 fallback 신호를 반환한다.
+    - `verify_model_files()`로 모델·토크나이저 파일 존재와 SHA-256 무결성을 검증한다.
+    - 로드 실패 시 실패 상태를 캐싱(`_load_error`)해 요청마다 대용량 모델 재로드를 반복하지 않으며,
+      런타임 추론 오류 시에도 `RERANK_UNAVAILABLE`로 1단계 검증 순위에 안전하게 fallback한다.
     """
 
     def __init__(
@@ -107,6 +131,9 @@ class OnnxBgeReranker:
         model_name: str = DEFAULT_BGE_ONNX_MODEL_NAME,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         intra_op_num_threads: int = 2,
+        manifest_path: str | Path | None = DEFAULT_RERANKER_MANIFEST_PATH,
+        expected_hashes: Mapping[str, str] | None = None,
+        verify_hashes: bool = True,
     ) -> None:
         self.model_dir = Path(model_dir)
         self.model_filename = model_filename
@@ -114,42 +141,111 @@ class OnnxBgeReranker:
         self.model_name = model_name
         self.max_tokens = max_tokens
         self.intra_op_num_threads = intra_op_num_threads
+        self.manifest_path = Path(manifest_path) if manifest_path is not None else None
+        self.expected_hashes = (
+            {k: v.strip().lower() for k, v in expected_hashes.items()}
+            if expected_hashes is not None
+            else None
+        )
+        self.verify_hashes = verify_hashes
         self._session: Any | None = None
         self._tokenizer: Any | None = None
         self._input_names: set[str] = set()
+        self._verified: bool = False
+        self._load_error: str | None = None
+        self._lock = threading.Lock()
+
+    def _resolve_expected_hashes(self) -> dict[str, str]:
+        if self.expected_hashes is not None:
+            return dict(self.expected_hashes)
+        if self.manifest_path is None:
+            return {}
+        manifest = load_reranker_manifest(self.manifest_path)
+        required = manifest.get("required_files", {})
+        resolved: dict[str, str] = {}
+        for fname, meta in required.items():
+            if isinstance(meta, dict) and isinstance(meta.get("sha256"), str):
+                resolved[fname] = meta["sha256"].strip().lower()
+        return resolved
+
+    def verify_model_files(self) -> dict[str, str]:
+        """모델·토크나이저 파일 존재와 SHA-256 해시를 검증한다.
+
+        기동 시 fail-closed 검증(`wiring._build_hybrid_rerank_search`)과
+        최초 로드 시 무결성 확인에 공통으로 사용한다.
+        """
+        targets = (
+            (self.model_filename, self.model_dir / self.model_filename),
+            (self.tokenizer_filename, self.model_dir / self.tokenizer_filename),
+        )
+        missing = [str(path) for _, path in targets if not path.is_file()]
+        if missing:
+            raise FileNotFoundError(f"ONNX Reranker 필수 파일이 없다: {', '.join(missing)}")
+
+        actual_hashes: dict[str, str] = {}
+        expected_map = self._resolve_expected_hashes() if self.verify_hashes else {}
+
+        for fname, path in targets:
+            actual = _compute_file_sha256(path)
+            actual_hashes[fname] = actual
+            if self.verify_hashes:
+                expected = expected_map.get(fname)
+                if not expected:
+                    raise ValueError(
+                        f"ONNX Reranker 매니페스트에 필수 파일({fname})의 SHA-256이 없다"
+                    )
+                if actual != expected:
+                    raise ValueError(
+                        f"ONNX Reranker SHA-256 불일치({fname}): "
+                        f"expected={expected[:12]}..., actual={actual[:12]}..."
+                    )
+
+        self._verified = True
+        return actual_hashes
 
     def _ensure_loaded(self) -> tuple[Any, Any]:
         if self._session is not None and self._tokenizer is not None:
             return self._session, self._tokenizer
 
-        model_path = self.model_dir / self.model_filename
-        tokenizer_path = self.model_dir / self.tokenizer_filename
-        if not model_path.exists() or not tokenizer_path.exists():
-            raise FileNotFoundError(
-                f"ONNX Reranker 모델 파일이 없다: {model_path} / {tokenizer_path}"
-            )
+        with self._lock:
+            if self._session is not None and self._tokenizer is not None:
+                return self._session, self._tokenizer
+            if self._load_error is not None:
+                raise RuntimeError(f"cached load failure: {self._load_error}")
 
-        import onnxruntime as ort
-        from tokenizers import Tokenizer
+            try:
+                # 기동 이후 파일 교체(TOCTOU)를 차단하기 위해 로드 직전 다시 해시를 검증한다.
+                self.verify_model_files()
 
-        sess_options = ort.SessionOptions()
-        sess_options.intra_op_num_threads = self.intra_op_num_threads
-        sess_options.inter_op_num_threads = 1
-        sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                model_path = self.model_dir / self.model_filename
+                tokenizer_path = self.model_dir / self.tokenizer_filename
 
-        session = ort.InferenceSession(
-            str(model_path),
-            sess_options=sess_options,
-            providers=["CPUExecutionProvider"],
-        )
-        tokenizer = Tokenizer.from_file(str(tokenizer_path))
-        tokenizer.no_padding()
-        tokenizer.no_truncation()
+                import onnxruntime as ort
+                from tokenizers import Tokenizer
 
-        self._session = session
-        self._tokenizer = tokenizer
-        self._input_names = {inp.name for inp in session.get_inputs()}
-        return session, tokenizer
+                sess_options = ort.SessionOptions()
+                sess_options.intra_op_num_threads = self.intra_op_num_threads
+                sess_options.inter_op_num_threads = 1
+                sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+
+                session = ort.InferenceSession(
+                    str(model_path),
+                    sess_options=sess_options,
+                    providers=["CPUExecutionProvider"],
+                )
+                input_names = {inp.name for inp in session.get_inputs()}
+                tokenizer = Tokenizer.from_file(str(tokenizer_path))
+                tokenizer.no_padding()
+                tokenizer.no_truncation()
+
+                # 모든 초기화 완료 후 _input_names → _tokenizer → _session 순으로 공개한다.
+                self._input_names = input_names
+                self._tokenizer = tokenizer
+                self._session = session
+                return session, tokenizer
+            except Exception as exc:
+                self._load_error = f"{type(exc).__name__}: {exc}"
+                raise
 
     def _rerank_sync(
         self,

@@ -164,19 +164,35 @@ def _build_hybrid_search(settings: Settings) -> GuidelineSearch:
 
 
 def _build_hybrid_rerank_search(settings: Settings) -> GuidelineSearch:
-    """`GUIDELINE_SEARCH=hybrid_rerank` 선택 시 하이브리드 + 로컬 ONNX BGE Reranker를 구성한다."""
+    """`GUIDELINE_SEARCH=hybrid_rerank` 선택 시 하이브리드 + 로컬 ONNX BGE Reranker를 구성한다.
+
+    Issue #31: 모델·토크나이저 파일 누락 또는 SHA-256 불일치 시 기동 단계에서
+    `ConfigError`로 fail-closed 차단한다.
+    """
     from app.recommender.reranker import (
         DEFAULT_BGE_ONNX_DIR,
         DEFAULT_MAX_TOKENS,
         DEFAULT_RERANK_CANDIDATES,
+        DEFAULT_RERANKER_MANIFEST_PATH,
         OnnxBgeReranker,
         RerankedGuidelineSearch,
     )
 
     model_dir = _read_rag_env("RAG_RERANK_MODEL_DIR", str(DEFAULT_BGE_ONNX_DIR))
-    max_tokens = int(_read_rag_env("RAG_RERANK_MAX_TOKENS", str(DEFAULT_MAX_TOKENS)))
-    top_n = int(_read_rag_env("RAG_RERANK_TOP_N", str(DEFAULT_RERANK_CANDIDATES)))
-    reranker = OnnxBgeReranker(model_dir=model_dir, max_tokens=max_tokens)
+    manifest_path = _read_rag_env("RAG_RERANK_MANIFEST_PATH", str(DEFAULT_RERANKER_MANIFEST_PATH))
+    try:
+        max_tokens = int(_read_rag_env("RAG_RERANK_MAX_TOKENS", str(DEFAULT_MAX_TOKENS)))
+        top_n = int(_read_rag_env("RAG_RERANK_TOP_N", str(DEFAULT_RERANK_CANDIDATES)))
+        reranker = OnnxBgeReranker(
+            model_dir=model_dir,
+            max_tokens=max_tokens,
+            manifest_path=manifest_path,
+        )
+        reranker.verify_model_files()
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ConfigError(
+            f"GUIDELINE_SEARCH=hybrid_rerank 초기화 실패 (ONNX 모델 무결성 검증): {exc}"
+        ) from exc
     return RerankedGuidelineSearch(
         base_search=_build_hybrid_search(settings),
         reranker=reranker,

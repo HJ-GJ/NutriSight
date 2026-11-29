@@ -6,12 +6,18 @@
 3. 검증 통과 후에만 `active_pointer.json`을 임시 파일 + `os.replace()`로 원자적 교체한다.
 4. API 오류·배치 실패 시 실패 버전은 `failed`로 남기고 기존 활성 색인은 손상 없이 유지된다.
 5. `resolve_evidence(doc_id, section)`로 `EvidenceRef`에서 정확한 원문 청크를 역추적한다.
+
+보안 운영 제약 (Issue #41):
+- NutriSight는 로컬 `chromadb.PersistentClient`만 사용하며 Chroma HTTP 서버 모드를 사용하지 않는다.
+- `RAG_CHROMA_DIR`에는 신뢰할 수 있는 로컬 색인 디렉터리만 지정해야 하며,
+  외부에서 내려받은 미검증 Chroma 색인 디렉터리를 마운트하지 않는다.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import time
@@ -35,6 +41,8 @@ from app.recommender.rag_sources import (
     load_source_manifest,
 )
 
+logger = logging.getLogger(__name__)
+
 COLLECTION_NAME = "nutrisight_guideline_chunks"
 INDEX_META_FILENAME = "index_meta.json"
 ACTIVE_POINTER_FILENAME = "active_pointer.json"
@@ -42,6 +50,14 @@ VERSIONS_SUBDIR = "versions"
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-large"
 DEFAULT_MIN_RELEVANCE_SCORE = 0.50
 _SAFE_VERSION_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _format_external_error(exc: Exception) -> str:
+    """외부 SDK 예외에서 키·토큰·원시 응답 본문 노출을 차단하고 타입·상태코드만 요약한다."""
+    status_code = getattr(exc, "status_code", None)
+    if isinstance(status_code, int):
+        return f"{type(exc).__name__} (status={status_code})"
+    return type(exc).__name__
 
 
 def _validate_version_id(version_id: str) -> str:
@@ -112,9 +128,9 @@ class OpenAIEmbeddingBackend:
             response = self._client.embeddings.create(model=self.model, input=list(texts))
         except Exception as exc:
             self.usage.error_count += 1
-            raise GuidelineSearchError(
-                f"임베딩 API 호출 실패 ({type(exc).__name__}): {exc}"
-            ) from exc
+            summary = _format_external_error(exc)
+            logger.warning("OpenAI 임베딩 API 호출 실패: %s", summary)
+            raise GuidelineSearchError(f"임베딩 API 호출 실패 ({summary})") from None
 
         usage_obj = getattr(response, "usage", None)
         if usage_obj is not None:
@@ -216,7 +232,8 @@ def read_index_meta(version_dir: str | Path) -> dict[str, Any] | None:
     try:
         data = json.loads(meta_path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        logger.warning("색인 메타데이터 읽기 실패 (%s): %s", meta_path, type(exc).__name__)
         return None
 
 
@@ -310,13 +327,38 @@ def index_guideline_sources(
         sources_dir, manifest_path=manifest_path, require_approved=require_approved
     )
 
-    # 1) 무변경 스킵 (임베딩 API를 호출하지 않되, 로컬 Chroma 컬렉션 정상 열림·건수까지 확인)
-    if not force_rebuild and fast_hashes:
-        try:
-            active_dir, active_meta = resolve_active_version_dir(root)
+    # 1) 기존 활성 색인 건전성 확인 및 무변경 스킵 (임베딩 API 미호출)
+    # Issue #24: 기존 active_pointer.json이 존재할 때 포인터·컬렉션이 손상되었다면
+    # 원문/모델 변경 여부와 무관하게 무음 유료 재색인을 차단한다.
+    # (의도적 복구가 필요하면 호출자가 force_rebuild=True를 명시해야 한다.)
+    if not force_rebuild:
+        pointer = read_active_pointer(root)
+        if pointer is not None:
+            active_dir, active_meta = resolve_version_dir(root, str(pointer["active_version"]))
             expected_chunks = int(active_meta.get("indexed_chunks", 0))
+            try:
+                check_client = chromadb.PersistentClient(path=str(active_dir))
+                check_col = check_client.get_collection(name=COLLECTION_NAME)
+                actual_count = check_col.count()
+            except Exception as exc:
+                logger.warning(
+                    "활성 Chroma 색인 상태 확인 실패 (%s): %s",
+                    active_dir,
+                    type(exc).__name__,
+                )
+                raise GuidelineSearchError(
+                    f"기존 활성 색인({active_dir.name})을 열 수 없다 ({type(exc).__name__}). "
+                    "자동 유료 재색인을 중단합니다(복구 시 --rebuild/force_rebuild=True 사용)."
+                ) from exc
+            if expected_chunks <= 0 or actual_count != expected_chunks:
+                raise GuidelineSearchError(
+                    f"기존 활성 색인({active_dir.name}) 청크 수 손상 감지: "
+                    f"expected={expected_chunks}, actual={actual_count}. "
+                    "자동 유료 재색인을 중단합니다(복구 시 --rebuild/force_rebuild=True 사용)."
+                )
             if (
-                active_meta.get("embedding_model") == embedding_model
+                fast_hashes
+                and active_meta.get("embedding_model") == embedding_model
                 and active_meta.get("chunk_size") == chunk_size
                 and active_meta.get("chunk_overlap") == chunk_overlap
                 and active_meta.get("extractor_version") == EXTRACTOR_VERSION
@@ -326,24 +368,19 @@ def index_guideline_sources(
                 and int(active_meta.get("vector_dim", 0)) > 0
                 and expected_chunks > 0
             ):
-                check_client = chromadb.PersistentClient(path=str(active_dir))
-                check_col = check_client.get_collection(name=COLLECTION_NAME)
-                if check_col.count() == expected_chunks:
-                    return {
-                        "success": True,
-                        "skipped_unchanged": True,
-                        "active_version": active_dir.name,
-                        "embedding_model": embedding_model,
-                        "vector_dim": int(active_meta["vector_dim"]),
-                        "indexed_chunks": expected_chunks,
-                        "status_by_artifact": active_meta.get("status_by_artifact", {}),
-                        "missing_or_unapproved_doc_ids": active_meta.get(
-                            "missing_or_unapproved_doc_ids", []
-                        ),
-                        "persist_dir": str(root),
-                    }
-        except Exception:
-            pass
+                return {
+                    "success": True,
+                    "skipped_unchanged": True,
+                    "active_version": active_dir.name,
+                    "embedding_model": embedding_model,
+                    "vector_dim": int(active_meta["vector_dim"]),
+                    "indexed_chunks": expected_chunks,
+                    "status_by_artifact": active_meta.get("status_by_artifact", {}),
+                    "missing_or_unapproved_doc_ids": active_meta.get(
+                        "missing_or_unapproved_doc_ids", []
+                    ),
+                    "persist_dir": str(root),
+                }
 
     # 2) 매니페스트 검증 및 청킹 (실패 시 기존 활성 색인 무손상)
     try:
@@ -484,10 +521,14 @@ def index_guideline_sources(
             },
         )
     except Exception as exc:
-        _mark_failed(f"{type(exc).__name__}: {exc}")
         if isinstance(exc, GuidelineSearchError):
+            _mark_failed(f"GuidelineSearchError: {exc}")
             raise
-        raise GuidelineSearchError(f"Chroma 재색인 실패 ({type(exc).__name__}): {exc}") from exc
+        sanitized = re.sub(r"sk-[A-Za-z0-9_-]+", "sk-***", str(exc))
+        summary = f"{_format_external_error(exc)}: {sanitized}"
+        _mark_failed(summary)
+        logger.warning("Chroma 재색인 실패: %s", _format_external_error(exc))
+        raise GuidelineSearchError(f"Chroma 재색인 실패 ({summary})") from exc
 
     return {
         "success": True,
@@ -522,6 +563,11 @@ class ChromaGuidelineSearch:
         self.enable_bilingual_expand = enable_bilingual_expand
 
     def _open_collection(self, *, version_id: str | None = None) -> tuple[Any, dict[str, Any]]:
+        """지정 버전 또는 현재 활성 버전의 로컬 Chroma 컬렉션을 연다.
+
+        `active_pointer.json` 원자적 교체(핫스왑)를 즉시 반영하고 Windows 파일 핸들 잠금을
+        방지하기 위해 호출 시점에 `PersistentClient`를 열고 사용한다(로컬 전용, 서버 모드 미사용).
+        """
         import chromadb
 
         if version_id is not None:

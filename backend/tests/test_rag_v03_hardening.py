@@ -81,8 +81,9 @@ async def test_p0_normal_queries_and_ns09_a_caution_query_are_not_blocked() -> N
         limit=3,
     )
     assert ns09_a.status is RetrievalStatus.FOUND
+    assert ns09_a.evidence_found is True
     assert len(ns09_a.hits) >= 1
-    assert ns09_a.requires_clinical_review is False
+    assert ns09_a.requires_clinical_review is True
 
     # 정상 노인 영양 강화 질의(NS07-A)도 그대로 동작해야 한다.
     ns07_a = await safe_search_guidelines(

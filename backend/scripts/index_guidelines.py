@@ -1,5 +1,10 @@
 """공식 RAG 원문(PDF·XML) 매니페스트 감사 및 Windows 안전 버전 분리 Chroma 색인 CLI.
 
+보안 운영 제약 (Issue #41):
+- 본 스크립트는 로컬 `chromadb.PersistentClient` 전용이며 Chroma HTTP 서버 모드를 사용하지 않는다.
+- `--persist-dir` / `RAG_CHROMA_DIR`에는 신뢰할 수 있는 로컬 경로만 지정하고,
+  외부에서 내려받은 미검증 색인 디렉터리를 마운트하지 않는다.
+
 사용 예시:
   cd backend
   uv run python scripts/index_guidelines.py --audit-only

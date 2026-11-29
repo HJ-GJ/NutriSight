@@ -1,0 +1,22 @@
+{
+  "manifest_version": "1.0",
+  "model_name": "BAAI/bge-reranker-v2-m3 (ONNX INT8)",
+  "source_repository": "Saegus/bge-reranker-v2-m3-onnx-int8",
+  "source_url": "https://huggingface.co/Saegus/bge-reranker-v2-m3-onnx-int8",
+  "hf_revision": "a3a94bcee43b7624689be7ea1fcd6f69bb836b80",
+  "base_model": "BAAI/bge-reranker-v2-m3",
+  "quantization": "INT8 ONNX (CPUExecutionProvider)",
+  "required_files": {
+    "model_int8.onnx": {
+      "sha256": "106ccda28483fc5be51d48c3e7495a965fb05df5f2954a9e2872e8f04a469f33"
+    },
+    "tokenizer.json": {
+      "sha256": "69564b696052886ed0ac63fa393e928384e0f8caada38c1f4864a9bfbf379c15"
+    }
+  },
+  "optional_files": {
+    "config.json": {
+      "sha256": "13dcd6c31d9fec9d1d8e158702072f62d7fa7d312a64b9fe057bec9a08cfe41a"
+    }
+  }
+}

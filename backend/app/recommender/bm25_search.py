@@ -25,9 +25,9 @@ from app.recommender.rag_sources import (
     load_guideline_chunks,
 )
 
-# 임상 단위(g/kg, kcal/kg, 30g, 50%)와 일반 한·영·숫자 토큰을 함께 보존
+# 임상 단위(g/kg, kcal/kg, mL, mL/day, 50%)와 일반 한·영·숫자 토큰을 함께 보존
 _UNIT_TOKEN_RE = re.compile(
-    r"(?<!\w)(?:kcal/kg|g/kg|ml/day|\d+(?:\.\d+)?%)(?!\w)",
+    r"(?<!\w)(?:kcal/kg|g/kg|ml/day|\d+(?:\.\d+)?\s*ml(?:/day)?|\d+(?:\.\d+)?%)(?![a-z0-9])",
     re.IGNORECASE,
 )
 _WORD_TOKEN_RE = re.compile(r"[0-9a-zA-Z가-힣]{2,}")
