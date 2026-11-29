@@ -11,7 +11,8 @@
 - **2단계 유료 격리 실험 (`$0.220489` / `$0.50`)**: OpenAI `text-embedding-3-large` 기반 EXP-02a(`750/150`), EXP-02b(구조 청킹 `750/120`), EXP-03(Parent-Child `400/80 → ≤750`) 격리 색인 구축 및 비교.
   - **EXP-03 우승**: Dense 단독 Source-Pos@3 `55.6% → 66.7%` (`+11.1%p`), Hybrid Doc Hit@3 `88.9% → 96.3%`, Top-3 800자 절단률 `58.0% → 0.0%`, 키워드 손실 `2/27 → 0/27`.
   - 상세: [RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md)
-- **EXP-08 블라인드 평가 러너 & 누적 예산 가드**: `run_v053_exp08_blind.py` 추가 및 `BudgetState.from_jsonl()` 복원 로직으로 재실행 시 누적 비용 초기화 방지.
+- **EXP-08 마감 비교 평가 완료 (`+ $0.000093`, 누적 `$0.220582` / `$0.50`)**: 신규 미노출 16질의(정상 12 + 안전 4)에서 EXP-03 Parent-Child가 Top-3 필수 스팬 `+16.6%p` (`66.7% → 83.3%`), 800자 절단 `61.1% → 0.0%`, 위험 질의 선행 차단 `4/4 (100%)` 달성. 11/30 발표는 기존 Large v2.2 유지, v0.5.4는 발표 이후 보류.
+  - 상세: [RAG_V0_5_3_EXP08_BLIND_RESULTS_2026-11-29.md](current/v0.5.3/RAG_V0_5_3_EXP08_BLIND_RESULTS_2026-11-29.md)
 
 ## v0.5.2.1 (2026-11-28)
 - 공식 Upstream `develop@4fdfedb` (PR #44 T5 Agent 기본 구조) 무충돌 통합 (`sync/rag-v0-5-2-1-t5@444a994`).

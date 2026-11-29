@@ -26,6 +26,7 @@
 - [RAG_V0_5_3_EXPERIMENT_PLAN_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_EXPERIMENT_PLAN_2026-11-28.md) — v0.5.3 Advanced Retrieval 실험 계획 및 예산·채택 기준
 - [RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md) — 1단계 무비용 실험 결과 (EXP-01, EXP-04 BM25, EXP-05, EXP-06, EXP-07)
 - [RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) — 2단계 유료 실험 결과 (EXP-02a/02b, EXP-03 Parent-Child, 누적 비용 `$0.220489`)
+- [RAG_V0_5_3_EXP08_BLIND_RESULTS_2026-11-29.md](current/v0.5.3/RAG_V0_5_3_EXP08_BLIND_RESULTS_2026-11-29.md) — EXP-08 마감 비교 평가 결과 (누적 비용 `$0.220582`, 조건부 채택 · 발표 후 v0.5.4 보류)
 
 ### T5 Agent 인계 자료 (`handoff/`)
 - [rag-agent-handoff.md](handoff/rag-agent-handoff.md) — T5 Agent 연동 함수 계약·인용·예외·안전 경계

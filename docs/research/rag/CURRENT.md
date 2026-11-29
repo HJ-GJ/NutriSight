@@ -50,13 +50,12 @@
 | --- | --- |
 | 모델 / 단가 | OpenAI `text-embedding-3-large` (`$0.13 / 1M input tokens`) |
 | 승인 예산 상한 | **`$0.500000`** |
-| 누적 API 호출 수 | **`106 calls`** (v0.5.3 2단계 실측) |
-| 누적 입력 토큰 | **`1,696,073 prompt_tokens`** |
-| **누적 실사용 비용** | **`$0.220489`** |
-| **잔여 승인 예산** | **`$0.279511`** |
-| 이번 Finalization 단계 추가 API 호출 | **`0 calls` (`$0.000000`)** |
+| 누적 API 호출 수 | **`118 calls`** (v0.5.3 2단계 106건 + EXP-08 12건 실측) |
+| 누적 입력 토큰 | **`1,696,786 prompt_tokens`** |
+| **누적 실사용 비용** | **`$0.220582`** (이번 EXP-08 `+ $0.000093`) |
+| **잔여 승인 예산** | **`$0.279418`** |
 
-> 예산 가드 강화: [`BudgetState.from_jsonl()`](../../../backend/scripts/run_v053_experiments.py)을 통해 재실행 시 기존 JSONL 누적치(`$0.220489`)를 자동 복원하므로, 재실행으로 예산이 `$0`으로 초기화되지 않습니다.
+> 예산 가드 강화: [`BudgetState.from_jsonl()`](../../../backend/scripts/run_v053_experiments.py)을 통해 재실행 시 기존 JSONL 누적치(`$0.220582`)를 자동 복원하므로, 재실행으로 예산이 `$0`으로 초기화되지 않습니다.
 
 ---
 
@@ -64,17 +63,17 @@
 
 | 항목 | 상태 | 상세 및 책임 경계 |
 | --- | --- | --- |
-| **EXP-08 독립 블라인드 평가** | **준비 완료 (데이터셋 대기)** | 실행기 [`run_v053_exp08_blind.py`](../../../backend/scripts/run_v053_exp08_blind.py) 준비 완료. 외부 블라인드 데이터셋(GP/독립 리뷰어 제공) 투입 전까지 튜닝 환경에서 임의 생성·열람 금지. |
+| **EXP-08 마감 비교 평가** | **완료 (조건부 채택 · 발표 후 v0.5.4 보류)** | [EXP-08 결과 보고서](current/v0.5.3/RAG_V0_5_3_EXP08_BLIND_RESULTS_2026-11-29.md) 참고. 11/30 발표는 기존 Large v2.2 유지, 발표 후 외부 GP 블라인드 재검증 및 v0.5.4 승격 검토. |
 | **T5 `requires_clinical_review` 플래그 충돌** | **팀 합의 대기 (미수정)** | `tests/agent/test_tools.py:318`은 `FOUND` 시 `requires_clinical_review=False` 기대 vs v0.5.2 Issue #30 정책은 고위험/일반 근거 반환 시 `True` 기본값. 팀 합의 전 T5 코드 임의 수정 금지. |
 | **SQLite Checkpointer 타임아웃 2건** | **외부 기존 이슈 (순수 develop 재현 확인)** | `tests/agent/test_history.py` (`sqlite_async`/`sqlite_sync`) — 순수 `upstream/develop@4fdfedb` 단독 worktree에서도 동일 2건 타임아웃(`205.06s`) 확인. |
 | **Issue #32 Lock 테스트 간헐 타임아웃** | **외부 기존 이슈 (모니터링)** | `tests/api/test_recommendation_writes.py::test_shutdown_waits_running_patch_before_releasing_lock` 간헐 타임아웃. |
 | **Issue #21 / #22** | **설계 완료 · 팀 합의 대기** | #21(카드 저장 시 `verify_evidence_refs` 검증 연동), #22(`Settings`/`var_dir` 경로 통일) — v0.5.4 통합 시 팀 합의 후 반영. |
 | **Issue #41 (보안 취약점)** | **완화 및 추적 중** | 완전 종결 아님. 업스트림 의존성 패치 및 팀 보안 정책과 연계해 지속 추적. |
-| **Issue #23 구 Chroma 색인 보호** | **가드 적용 · v0.5.4 재색인 예정** | `R34` stale 색인 인용 차단 가드 적용 완료. 정식 프로덕션 재색인은 EXP-08 통과 후 v0.5.4에서 `SECTION_ID_VERSION` 갱신과 함께 수행. |
+| **Issue #23 구 Chroma 색인 보호** | **가드 적용 · v0.5.4 재색인 예정** | `R34` stale 색인 인용 차단 가드 적용 완료. 정식 프로덕션 재색인은 발표 이후 v0.5.4에서 `SECTION_ID_VERSION` 갱신과 함께 수행. |
 
 ---
 
 ## 5. 다음 게이트
 
-1. **GP / 독립 리뷰어 블라인드 데이터셋 투입 → EXP-08 실행** (`run_v053_exp08_blind.py`, 잔여 예산 `$0.279511` 이내 — 질의 임베딩만 수행 시 추정 `$0.0005` 미만).
-2. **EXP-08 채택 기준 통과 판정** → 승인 시 **v0.5.4 실제 RAG 모듈 구현** 착수 ([`ROADMAP.md`](ROADMAP.md) 참고).
+1. **11/30 발표 시연**: 기존 **Large v2.2 Hybrid RAG** 기준선으로 T5 Agent 연동 및 E2E 시연 안정화 집중.
+2. **발표 이후**: 외부 GP 블라인드셋 재검증 및 팀 합의 완료 후 **v0.5.4 실제 RAG 모듈 구현** 착수 ([`ROADMAP.md`](ROADMAP.md) 참고).
