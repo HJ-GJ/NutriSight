@@ -10,8 +10,9 @@ RAG(T2) 관련 모든 현재 상태, 패치노트, 로드맵, 실험 보고서 �
 | 2 | [RAG 현재 상태 (`rag/CURRENT.md`)](rag/CURRENT.md) | **최신 기준 SHA, v0.5.3 실측 결과, 누적 API 비용, 미해결 항목** |
 | 3 | [RAG 패치노트 (`rag/CHANGELOG.md`)](rag/CHANGELOG.md) | `v0.2` ~ `v0.5.3` 버전별 변경 및 검증 이력 |
 | 4 | [RAG 로드맵 (`rag/ROADMAP.md`)](rag/ROADMAP.md) | EXP-08 블라인드 평가 게이트 및 v0.5.4 실제 모듈 구현 계획 |
-| 5 | [T5 Agent 인계서 (`rag/handoff/rag-agent-handoff.md`)](rag/handoff/rag-agent-handoff.md) | 함수 계약, 인용, 예외, 모델 선택과 안전 경계 |
-| 6 | [원문 출처 목록 (`rag-sources/README.md`)](rag-sources/README.md) | 출처 URL·원문 파일 로컬 배치; 재배포 파일은 미포함 |
+| 5 | [백엔드 시연 1페이지 설치 가이드 (`rag/handoff/RAG_SETUP_GUIDE.md`)](rag/handoff/RAG_SETUP_GUIDE.md) | 팀 백엔드 로컬 RAG 세팅, 원문 검증, Chroma 패키지 로딩, 비상 복구 |
+| 6 | [T5 Agent 인계서 (`rag/handoff/rag-agent-handoff.md`)](rag/handoff/rag-agent-handoff.md) | 함수 계약, 인용, 예외, 모델 선택과 안전 경계 |
+| 7 | [원문 출처 목록 (`rag-sources/README.md`)](rag-sources/README.md) | 출처 URL·원문 파일 로컬 배치; 재배포 파일은 미포함 |
 
 ## 과거 기록 참조
 - v0.2 독립 성능평가: [RAG_EVALUATION_2026-11-28.md](rag/archive/v0.2/RAG_EVALUATION_2026-11-28.md)

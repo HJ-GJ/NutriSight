@@ -27,7 +27,9 @@
 - [RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md) — 1단계 무비용 실험 결과 (EXP-01, EXP-04 BM25, EXP-05, EXP-06, EXP-07)
 - [RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) — 2단계 유료 실험 결과 (EXP-02a/02b, EXP-03 Parent-Child, 누적 비용 `$0.220489`)
 
-### T5 Agent 인계 자료 (`handoff/`)
+### T5 Agent 및 백엔드 시연 인계 자료 (`handoff/`)
+- [RAG_SETUP_GUIDE.md](handoff/RAG_SETUP_GUIDE.md) — **백엔드 시연 환경 1페이지 설치 가이드** (원문·`.env`·Chroma 패키지·서버 기동·비상 복구)
+- [RAG_DEMO_HANDOFF_REPORT_2026-11-28.md](handoff/RAG_DEMO_HANDOFF_REPORT_2026-11-28.md) — 시연 패키지(`NutriSight_RAG_Demo_Pack.zip`) 검증 및 GLIM XML 해시 분석 보고서
 - [rag-agent-handoff.md](handoff/rag-agent-handoff.md) — T5 Agent 연동 함수 계약·인용·예외·안전 경계
 - [RAG_AGENT_PREVIEW_HANDOFF.md](handoff/RAG_AGENT_PREVIEW_HANDOFF.md) — v0.4 Agent Preview 검증 인계서
 - [RAG_FAST_HANDOFF_2026-11-28.md](handoff/RAG_FAST_HANDOFF_2026-11-28.md) — v0.5 빠른 연동 인계 요약
