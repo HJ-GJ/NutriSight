@@ -301,7 +301,7 @@ async def main_async(args: argparse.Namespace) -> dict[str, Any]:
 
     api_key = _read_api_key(Path(args.key_file))
     budget_log = Path("var/eval_reports/v053_stage2_budget.jsonl")
-    budget_state = BudgetState(max_budget_usd=args.max_budget_usd, log_path=budget_log)
+    budget_state = BudgetState.from_jsonl(budget_log, max_budget_usd=args.max_budget_usd)
     usage = EmbeddingUsageTracker()
     raw_backend = OpenAIEmbeddingBackend(
         api_key=api_key,

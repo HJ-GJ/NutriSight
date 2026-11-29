@@ -1,16 +1,22 @@
-# NutriSight RAG — 문서 허브
+# NutriSight Research — 문서 허브
 
-> 마지막 정리: **2026-11-28 KST** · 코드 기준 `HJ-GJ/NutriSight@b7801cf`
+> 마지막 정리: **2026-11-28 KST** · 기준 `HJ-GJ/NutriSight` (`exp/rag-v0-5-3-advanced-retrieval`)
 
-**지금 어디까지 왔나?** RAG 검색기와 안정화·독립 벤치마킹은 진행되었습니다. 팀 원본의 T2 동기화와 Draft PR, 실제 T5 Agent/의료 안전성 검증은 **아직 수행 전**입니다.
+RAG(T2) 관련 모든 현재 상태, 패치노트, 로드맵, 실험 보고서 및 아카이브는 **[`docs/research/rag/`](rag/README.md)** 버전별 문서 허브로 일원화되었습니다.
 
 | 읽는 순서 | 문서 | 사용하는 때 |
 | --- | --- | --- |
-| 1 | [마스터 진행 보고서](RAG_PROGRESS_MASTER.md) | **현재 상태, 단계별 구현·발견·결정·다음 할 일** |
-| 2 | [2026-11-28 독립 성능평가](RAG_EVALUATION_2026-11-28.md) | 38질의/195테스트, 모델 선택과 실패 이유, 수치 근거 |
-| 3 | [RAG 초기 구현·실험 기록](rag-implementation-notes.md) | **과거** 3종·1,077청크·192테스트 결과와 구현 상세; 최신 수치 아님 |
-| 4 | [T5 Agent 인계서](rag-agent-handoff.md) | 함수 계약, 인용, 예외, 모델 선택과 안전 경계 |
-| 5 | [원문 출처 목록](rag-sources/README.md) | 출처 URL·원문 파일 로컬 배치; 재배포 파일은 미포함 |
+| 1 | [RAG 문서 허브 (`rag/README.md`)](rag/README.md) | **RAG 전체 구조, 아카이브 매핑, 문서 관리 7대 규칙** |
+| 2 | [RAG 현재 상태 (`rag/CURRENT.md`)](rag/CURRENT.md) | **최신 기준 SHA, v0.5.3 실측 결과, 누적 API 비용, 미해결 항목** |
+| 3 | [RAG 패치노트 (`rag/CHANGELOG.md`)](rag/CHANGELOG.md) | `v0.2` ~ `v0.5.3` 버전별 변경 및 검증 이력 |
+| 4 | [RAG 로드맵 (`rag/ROADMAP.md`)](rag/ROADMAP.md) | EXP-08 블라인드 평가 게이트 및 v0.5.4 실제 모듈 구현 계획 |
+| 5 | [T5 Agent 인계서 (`rag/handoff/rag-agent-handoff.md`)](rag/handoff/rag-agent-handoff.md) | 함수 계약, 인용, 예외, 모델 선택과 안전 경계 |
+| 6 | [원문 출처 목록 (`rag-sources/README.md`)](rag-sources/README.md) | 출처 URL·원문 파일 로컬 배치; 재배포 파일은 미포함 |
+
+## 과거 기록 참조
+- v0.2 독립 성능평가: [RAG_EVALUATION_2026-11-28.md](rag/archive/v0.2/RAG_EVALUATION_2026-11-28.md)
+- v0.2 초기 구현 기록: [rag-implementation-notes.md](rag/archive/v0.2/rag-implementation-notes.md)
+- 구 마스터 보고서 포인터: [RAG_PROGRESS_MASTER.md](RAG_PROGRESS_MASTER.md)
 
 ## 단계별 보고 운영 규칙
 
@@ -19,8 +25,6 @@
 3. **문제 보고:** 재현 가능한 실패·원인 **가설**·영향·우선순위·담당.
 4. **다음 단계 계획:** 의존 관계·완료 기준·승인 필요 사항·롤백 방안.
 5. **승인 기록:** 형주·팀 검토 후 결정된 내용만 확정으로 표시.
-
-매 단계에 대해 `YYYY-MM-DD` 날짜가 들어간 새 실험 보고서를 추가하고, [마스터 진행 보고서](RAG_PROGRESS_MASTER.md)의 진행표·결정 로그만 갱신합니다. 과거 기록은 남겨 비교 가능하도록 합니다.
 
 **기본 원칙:** 새 원문 PDF/XML, API 키, 로컬 Chroma DB, 실제 환자 개인정보를 커밋하지 않습니다. 팀 원본 `develop` 및 `main`은 리뷰·승인 없이 수정하거나 병합하지 않습니다.
 

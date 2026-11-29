@@ -1,0 +1,73 @@
+# NutriSight RAG — 버전별 문서 허브
+
+> 정리일: **2026-11-28 KST** · 기준 저장소: `HJ-GJ/NutriSight` (Upstream `AI-SMTP/NutriSight@4fdfedb`)  
+> 작업 브랜치: `exp/rag-v0-5-3-advanced-retrieval`
+
+본 디렉터리는 NutriSight RAG(T2)의 현재 상태, 버전별 패치노트, 로드맵, 실험 계획·결과, T5 Agent 인계 문서 및 과거 아카이브를 **단일 진입점**으로 관리합니다.  
+원문 출처 메타데이터([`docs/research/rag-sources/`](../rag-sources/README.md)) 및 팀 공용 문서([`docs/research/README.md`](../README.md))는 기존 경로를 그대로 유지합니다.
+
+---
+
+## 1. 빠른 탐색 (단일 진실 원천)
+
+| 순서 | 문서 | 용도 |
+| --- | --- | --- |
+| 1 | [CURRENT.md](CURRENT.md) | **현재 상태 요약** — 최신 기준 SHA, v0.5.3 실측 결과, 누적 API 비용, 미해결 항목, 다음 게이트 |
+| 2 | [CHANGELOG.md](CHANGELOG.md) | **버전별 패치노트** — `v0.2`부터 `v0.5.3`까지 변경·검증·결정 이력 |
+| 3 | [ROADMAP.md](ROADMAP.md) | **개발 로드맵** — EXP-08 블라인드 평가 및 **v0.5.4 실제 RAG 모듈 구현 계획** |
+| 4 | [current/v0.5.3/](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) | **최신 실험 계획 및 1·2단계 결과 보고서** |
+| 5 | [handoff/](handoff/rag-agent-handoff.md) | **T5 Agent 연동 인계 자료** (계약, 안전 경계, Preview/Fast Handoff) |
+
+---
+
+## 2. 문서 구조 및 아카이브 매핑
+
+### 현재 활성 실험 (`current/v0.5.3/`)
+- [RAG_V0_5_3_EXPERIMENT_PLAN_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_EXPERIMENT_PLAN_2026-11-28.md) — v0.5.3 Advanced Retrieval 실험 계획 및 예산·채택 기준
+- [RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md) — 1단계 무비용 실험 결과 (EXP-01, EXP-04 BM25, EXP-05, EXP-06, EXP-07)
+- [RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) — 2단계 유료 실험 결과 (EXP-02a/02b, EXP-03 Parent-Child, 누적 비용 `$0.220489`)
+
+### T5 Agent 인계 자료 (`handoff/`)
+- [rag-agent-handoff.md](handoff/rag-agent-handoff.md) — T5 Agent 연동 함수 계약·인용·예외·안전 경계
+- [RAG_AGENT_PREVIEW_HANDOFF.md](handoff/RAG_AGENT_PREVIEW_HANDOFF.md) — v0.4 Agent Preview 검증 인계서
+- [RAG_FAST_HANDOFF_2026-11-28.md](handoff/RAG_FAST_HANDOFF_2026-11-28.md) — v0.5 빠른 연동 인계 요약
+
+### 버전별 아카이브 (`archive/v0.2/` ~ `archive/v0.5.2.1/`)
+과거 보고서는 `git mv`로 이동하여 Git 이력을 보존하였으며, **당시 실측 수치·커밋 SHA·실험 조건·비용 기록은 일절 수정하지 않았습니다.**
+
+| 버전 | 기존 경로 (`docs/research/`) | 신규 경로 (`docs/research/rag/`) |
+| --- | --- | --- |
+| v0.2 | `RAG_EVALUATION_2026-11-28.md` | [archive/v0.2/RAG_EVALUATION_2026-11-28.md](archive/v0.2/RAG_EVALUATION_2026-11-28.md) |
+| v0.2 | `RAG_LARGE_API_SMOKE_TEST_2026-11-28.md` | [archive/v0.2/RAG_LARGE_API_SMOKE_TEST_2026-11-28.md](archive/v0.2/RAG_LARGE_API_SMOKE_TEST_2026-11-28.md) |
+| v0.2 | `RAG_PR18_REVIEW_VALIDATION_2026-11-28.md` | [archive/v0.2/RAG_PR18_REVIEW_VALIDATION_2026-11-28.md](archive/v0.2/RAG_PR18_REVIEW_VALIDATION_2026-11-28.md) |
+| v0.2 | `rag-implementation-notes.md` | [archive/v0.2/rag-implementation-notes.md](archive/v0.2/rag-implementation-notes.md) |
+| v0.3 | `RAG_V0_3_HARDENING_PROGRESS.md` | [archive/v0.3/RAG_V0_3_HARDENING_PROGRESS.md](archive/v0.3/RAG_V0_3_HARDENING_PROGRESS.md) |
+| v0.4 | `RAG_RETRIEVAL_QUALITY_UPGRADE_2026-11-28.md` | [archive/v0.4/RAG_RETRIEVAL_QUALITY_UPGRADE_2026-11-28.md](archive/v0.4/RAG_RETRIEVAL_QUALITY_UPGRADE_2026-11-28.md) |
+| v0.4 | `RAG_V0_4_AGENT_PREVIEW_VERIFICATION_2026-11-28.md` | [archive/v0.4/RAG_V0_4_AGENT_PREVIEW_VERIFICATION_2026-11-28.md](archive/v0.4/RAG_V0_4_AGENT_PREVIEW_VERIFICATION_2026-11-28.md) |
+| v0.5 | `RAG_V0_5_INTEGRATION_2026-11-28.md` | [archive/v0.5/RAG_V0_5_INTEGRATION_2026-11-28.md](archive/v0.5/RAG_V0_5_INTEGRATION_2026-11-28.md) |
+| v0.5 | `RAG_FINAL_INTEGRATION_2026-11-28.md` | [archive/v0.5/RAG_FINAL_INTEGRATION_2026-11-28.md](archive/v0.5/RAG_FINAL_INTEGRATION_2026-11-28.md) |
+| v0.5.1 | `RAG_V0_5_1_TEAM_INTEGRATION_2026-11-28.md` | [archive/v0.5.1/RAG_V0_5_1_TEAM_INTEGRATION_2026-11-28.md](archive/v0.5.1/RAG_V0_5_1_TEAM_INTEGRATION_2026-11-28.md) |
+| v0.5.2 | `RAG_V0_5_2_EVIDENCE_SAFETY_2026-11-28.md` | [archive/v0.5.2/RAG_V0_5_2_EVIDENCE_SAFETY_2026-11-28.md](archive/v0.5.2/RAG_V0_5_2_EVIDENCE_SAFETY_2026-11-28.md) |
+| v0.5.2.1 | `RAG_V0_5_2_1_T5_COMPATIBILITY_2026-11-28.md` | [archive/v0.5.2.1/RAG_V0_5_2_1_T5_COMPATIBILITY_2026-11-28.md](archive/v0.5.2.1/RAG_V0_5_2_1_T5_COMPATIBILITY_2026-11-28.md) |
+| v0.5.3 | `RAG_V0_5_3_EXPERIMENT_PLAN_2026-11-28.md` | [current/v0.5.3/RAG_V0_5_3_EXPERIMENT_PLAN_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_EXPERIMENT_PLAN_2026-11-28.md) |
+| v0.5.3 | `RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md` | [current/v0.5.3/RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md) |
+| v0.5.3 | `RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md` | [current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) |
+| Handoff | `rag-agent-handoff.md` | [handoff/rag-agent-handoff.md](handoff/rag-agent-handoff.md) |
+| Handoff | `RAG_AGENT_PREVIEW_HANDOFF.md` | [handoff/RAG_AGENT_PREVIEW_HANDOFF.md](handoff/RAG_AGENT_PREVIEW_HANDOFF.md) |
+| Handoff | `RAG_FAST_HANDOFF_2026-11-28.md` | [handoff/RAG_FAST_HANDOFF_2026-11-28.md](handoff/RAG_FAST_HANDOFF_2026-11-28.md) |
+
+> 기존 링크 호환: [`docs/research/RAG_PROGRESS_MASTER.md`](../RAG_PROGRESS_MASTER.md)는 삭제하지 않고 본 허브 및 [`CURRENT.md`](CURRENT.md)로의 안내 포인터로 유지합니다.
+
+---
+
+## 3. 문서 관리 표준 (완료 게이트 7대 규칙)
+
+RAG 모듈의 모든 버전 마감 및 PR 제출 전 다음 규칙을 필수 완료 게이트로 적용합니다.
+
+1. **현재 상태 단일 갱신**: 현재 상태·기준 SHA·누적 비용·미해결 항목은 [`CURRENT.md`](CURRENT.md) 한 곳에서만 최신화합니다.
+2. **버전별 패치노트 기록**: 신규 버전이나 실험 단계가 종료되면 [`CHANGELOG.md`](CHANGELOG.md)에 변경·검증·결정 요약을 추가합니다.
+3. **다음 계획 분리**: 미착수 작업과 v0.5.4 실제 모듈 구현 계획은 [`ROADMAP.md`](ROADMAP.md)에 기록하며, 확정된 사실과 계획을 혼동하지 않습니다.
+4. **과거 보고서 불변 보관**: 이전 버전 보고서는 `archive/vX.Y/`로 `git mv` 이동하고, 당시 실측 수치·SHA·실험 조건·비용은 사후 수정하지 않습니다.
+5. **실측치와 추정치 명확 구분**: 모든 수치에는 실측(`ACTUAL`)과 추정(`ESTIMATE`) 여부를 구분해 기록하며, 미실행 항목은 `NOT RUN`, 외부 차단은 `BLOCKED`로 정직하게 표기합니다.
+6. **누적 API 비용 투명 기록**: 유료 임베딩·LLM 호출은 반드시 JSONL 로그에서 이전 누적치를 복원한 뒤 실행하며, 총 토큰·실제 누적 비용·잔여 예산을 [`CURRENT.md`](CURRENT.md)에 반영합니다.
+7. **링크·이력·경계 보존**: 문서 이동 전후 Markdown 상대 링크 무결성을 검증하고, 원문 파일(`rag-sources/`)·팀 `AGENTS.md`·기존 브랜치 및 Git 이력은 임의로 수정·삭제·재작성하지 않습니다.

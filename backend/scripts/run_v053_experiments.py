@@ -82,22 +82,87 @@ class BudgetState:
     usd_per_1m_tokens: float = LARGE_USD_PER_1M_TOKENS
     total_prompt_tokens: int = 0
     total_calls: int = 0
+    failed_calls: int = 0
     log_path: Path | None = None
 
     @property
     def total_cost_usd(self) -> float:
         return round((self.total_prompt_tokens / 1_000_000.0) * self.usd_per_1m_tokens, 6)
 
+    @property
+    def remaining_budget_usd(self) -> float:
+        return round(max(0.0, self.max_budget_usd - self.total_cost_usd), 6)
+
+    @classmethod
+    def from_jsonl(
+        cls,
+        log_path: Path,
+        *,
+        max_budget_usd: float = DEFAULT_MAX_BUDGET_USD,
+        usd_per_1m_tokens: float = LARGE_USD_PER_1M_TOKENS,
+        require_existing: bool = False,
+    ) -> BudgetState:
+        """기존 JSONL 로그에서 누적 토큰·호출·실패 이력을 복원한다(재실행 시 예산 초기화 방지)."""
+        if require_existing and not log_path.exists():
+            raise FileNotFoundError(
+                f"기존 누적 예산 로그가 없어 실행을 차단했습니다(예산 초기화 방지): {log_path}"
+            )
+
+        sum_delta_tokens = 0
+        max_cumulative_tokens = 0
+        ok_calls = 0
+        err_calls = 0
+
+        if log_path.exists():
+            for raw_line in log_path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                entry = json.loads(line)
+                delta = int(entry.get("delta_tokens", 0) or 0)
+                cum = int(entry.get("cumulative_tokens", 0) or 0)
+                sum_delta_tokens += max(0, delta)
+                if cum > max_cumulative_tokens:
+                    max_cumulative_tokens = cum
+                if entry.get("status") == "error":
+                    err_calls += 1
+                else:
+                    ok_calls += 1
+
+        if require_existing and (ok_calls + err_calls) == 0:
+            raise ValueError(
+                f"기존 누적 예산 로그가 비어 있어 실행을 차단했습니다(예산 초기화 방지): {log_path}"
+            )
+
+        restored_tokens = max(sum_delta_tokens, max_cumulative_tokens)
+        return cls(
+            max_budget_usd=max_budget_usd,
+            usd_per_1m_tokens=usd_per_1m_tokens,
+            total_prompt_tokens=restored_tokens,
+            total_calls=ok_calls,
+            failed_calls=err_calls,
+            log_path=log_path,
+        )
+
 
 class BudgetCappedEmbeddingBackend:
-    """승인 예산 초과 전 API 호출을 사전 차단하고 매 호출을 JSONL로 기록하는 래퍼."""
+    """승인 예산 초과 전 API 호출을 사전 차단하고 성공·실패를 JSONL로 기록하는 래퍼."""
 
     def __init__(self, inner: EmbeddingBackend, state: BudgetState) -> None:
         self._inner = inner
         self.state = state
 
     def _estimate_tokens(self, texts: Sequence[str]) -> int:
-        return max(1, int(sum(len(t) for t in texts) * V22_ACTUAL_TOKENS_PER_CHAR * 1.15))
+        # 한·영 혼합 짧은 질의에서도 과소 추정을 막기 위해 보수적 상한(1.0 tok/char) 적용
+        total_chars = sum(len(t) for t in texts)
+        return max(1, int(total_chars * max(V22_ACTUAL_TOKENS_PER_CHAR * 1.15, 1.0)))
+
+    def _append_log(self, entry: dict[str, Any]) -> None:
+        if self.state.log_path is None:
+            return
+        self.state.log_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.state.log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
         est_tokens = self._estimate_tokens(texts)
@@ -108,28 +173,60 @@ class BudgetCappedEmbeddingBackend:
         )
         if projected_usd > self.state.max_budget_usd:
             raise BudgetExceededError(
-                f"예산 상한 초과 차단: projected=${projected_usd:.4f} > "
-                f"limit=${self.state.max_budget_usd:.4f}"
+                f"예산 상한 초과 차단: projected=${projected_usd:.6f} > "
+                f"limit=${self.state.max_budget_usd:.6f} "
+                f"(누적=${self.state.total_cost_usd:.6f}, "
+                f"잔여=${self.state.remaining_budget_usd:.6f})"
             )
         usage_before = getattr(getattr(self._inner, "usage", None), "prompt_tokens", 0)
-        vectors = self._inner.embed_texts(texts)
+        try:
+            vectors = self._inner.embed_texts(texts)
+        except Exception as exc:
+            usage_after = getattr(
+                getattr(self._inner, "usage", None), "prompt_tokens", usage_before
+            )
+            reported_tokens = max(0, usage_after - usage_before)
+            # 타임아웃 등 사용량 미보고 실패 시에도 비용 누락을 막기 위해 est_tokens 보수 차감
+            charged_tokens = reported_tokens or est_tokens
+            self.state.total_prompt_tokens += charged_tokens
+            self.state.failed_calls += 1
+            self._append_log(
+                {
+                    "ts": datetime.now(UTC).isoformat(),
+                    "status": "error",
+                    "call_no": self.state.total_calls + self.state.failed_calls,
+                    "batch_size": len(texts),
+                    "estimated_tokens": est_tokens,
+                    "reported_tokens": reported_tokens,
+                    "delta_tokens": charged_tokens,
+                    "cumulative_tokens": self.state.total_prompt_tokens,
+                    "cumulative_usd": self.state.total_cost_usd,
+                    "budget_usd": self.state.max_budget_usd,
+                    "remaining_usd": self.state.remaining_budget_usd,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc)[:200],
+                }
+            )
+            raise
+
         usage_after = getattr(getattr(self._inner, "usage", None), "prompt_tokens", usage_before)
         delta_tokens = max(0, usage_after - usage_before) or est_tokens
         self.state.total_prompt_tokens += delta_tokens
         self.state.total_calls += 1
-        if self.state.log_path is not None:
-            self.state.log_path.parent.mkdir(parents=True, exist_ok=True)
-            entry = {
+        self._append_log(
+            {
                 "ts": datetime.now(UTC).isoformat(),
+                "status": "ok",
                 "call_no": self.state.total_calls,
                 "batch_size": len(texts),
+                "estimated_tokens": est_tokens,
                 "delta_tokens": delta_tokens,
                 "cumulative_tokens": self.state.total_prompt_tokens,
                 "cumulative_usd": self.state.total_cost_usd,
                 "budget_usd": self.state.max_budget_usd,
+                "remaining_usd": self.state.remaining_budget_usd,
             }
-            with self.state.log_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        )
         return vectors
 
 
