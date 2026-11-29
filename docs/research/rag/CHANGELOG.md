@@ -4,7 +4,14 @@
 
 ---
 
-## v0.5.3 (2026-11-28, 진행 중 — Finalization 완료 / EXP-08 대기)
+## v0.5.4 (2026-11-30 — Evidence Quality Upgrade 독립 연구, 추가 API 비용 `$0`)
+- **EXP-09 [P0] 실패 원인 전수 분석**: 기존 27문항 `Exact@3 = 13/27 (48.1%)`, `Exact@5 = 17/27 (63.0%)`, `Cand@10 = 18/27 (66.7%)` 재현 및 실패 14건(Candidate Miss `9` + Ranking Miss `5`)의 8대 원인 집계 완료.
+- **EXP-10 [P0] 근거 무결성 감사 (Issue #23)**: `(doc_id, section)` 유일성(중복 `0건`), 청크 말미 권고 오귀속 차단(`None`), 미존재 참조 거절(`PASS`) 및 역조회 성공 vs 주장 충실도 분리 검증.
+- **EXP-11 [P0] 안전 가드 견고성 (Issue #30)**: 적대적 36건(위험 20 + 정상 16) 감사에서 한글 음절 띄어쓰기 우회(`G-VAR-04`: `인 슐 린`) 발굴 → `retrieval_guard.py` 최소 패치로 차단률 `19/20 (95.0%) → 20/20 (100.0%)`, 정상 과차단 `0/16 (0.0%)` 달성.
+- **EXP-12~16 [P1/P2]**: EXP-12 로컬 청킹(`300/60`, `400/80`, `500/100` → Parent `≤750`, 유료 재색인은 `ESPEN`/`KHNA` 라이선스 게이트로 `BLOCKED`), EXP-13 다양성/MMR(Top-3 기각), EXP-14 Adaptive Top-K(보류), EXP-15 충실도 4분류 규격·테스트(`LLM NOT RUN`), EXP-16(`NOT RUN`).
+  - 상세: [RAG_V0_5_4_FINAL_REPORT.md](current/v0.5.4/RAG_V0_5_4_FINAL_REPORT.md)
+
+## v0.5.3 (2026-11-28, 완료 — Finalization 및 EXP-08 마감)
 - **문서 체계 개편**: `docs/research/rag/` 버전별 허브(`README.md`, `CURRENT.md`, `CHANGELOG.md`, `ROADMAP.md`, `current/`, `archive/`, `handoff/`) 구축 및 18개 기존 보고서 `git mv` 이력 보존 이동.
 - **1단계 무비용 실험 (`$0`)**: EXP-01(기준선·Top-3 800자 절단률 `58.0%` 실측), EXP-04 BM25(기각 `-3.7%p`), EXP-05(`K=10` 최적, Top-3→5 `+7.4%p`), EXP-06(`w_bm25=1.0, w_dense=1.5` 우승), EXP-07(ONNX BGE `tok384` 기각 `-7.4%p`, `tok512` `P95=13.82s` 보류).
   - 상세: [RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md)

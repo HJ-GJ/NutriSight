@@ -1,8 +1,8 @@
 # NutriSight RAG — 현재 상태 (CURRENT)
 
-> 마지막 갱신: **2026-11-28 KST**  
+> 마지막 갱신: **2026-11-30 KST**  
 > 대상 저장소: `HJ-GJ/NutriSight` (개인 Fork) · 공식 Upstream: `AI-SMTP/NutriSight`  
-> 활성 작업 브랜치: `exp/rag-v0-5-3-advanced-retrieval`
+> 활성 연구 브랜치: `exp/rag-v0-5-4-evidence-quality` (기준: `exp/rag-v0-5-3-advanced-retrieval@6a6f6d4`)
 
 ---
 
@@ -12,9 +12,23 @@
 | --- | --- | --- |
 | 공식 Upstream `develop` | `4fdfedba` (`4fdfedba097e341dced405902c033107fc712251`) | PR #44 (T5 Agent 기본 구조) 반영 기준 |
 | v0.5.2.1 T5 호환 브랜치 | `sync/rag-v0-5-2-1-t5` (`444a994`) | PR #44 무충돌 병합 및 호환성 검증 완료 |
-| v0.5.3 실험 결과 기준 SHA | `3da9880` (`3da98801bbc666c3704ec178fe0f5e1b5f0f8f84`) | 1·2단계 실험 완료 커밋 (본 문서화·EXP-08 러너 커밋 직전) |
-| 프로덕션 코퍼스 (활성 색인) | 7종 공식 가이드라인, `v2.2` (`900/180`, 1,159청크) | 기존 `var/chroma_guidelines`, `var/eval_chroma_final` 미변경 보존 |
+| v0.5.3 마감 기준 SHA | `6a6f6d4` (`6a6f6d4dd8b14a7fffd00566379e1ccbbfc0e58e`) | EXP-08 및 문서 허브 마감 커밋 |
+| 프로덕션 코퍼스 (활성 색인) | 4종 승인 가이드라인, `v2.2` (`900/180`, 1,159청크) | 기존 `var/chroma_guidelines`, `var/eval_chroma_final` 미변경 보존 |
 | v0.5.3 격리 실험 색인 | `var/exp_v053/{exp02a_750, exp02b_structured_750, exp03_parent_child}` | 로컬 격리 디렉터리, Git 미추적 |
+
+---
+
+## 1.5 v0.5.4 Evidence Quality Upgrade 핵심 결과 (실측, 추가 API 비용 `$0`)
+
+상세 보고서: [RAG_V0_5_4_FINAL_REPORT.md](current/v0.5.4/RAG_V0_5_4_FINAL_REPORT.md)
+
+- **EXP-09 [P0] 실패 원인 전수 분해 (v2.2 27문항)**: `Exact@3 = 13/27 (48.1%)`, `Exact@5 = 17/27 (63.0%)`, `Cand@10 = 18/27 (66.7%)`. 실패 14건 = Candidate Miss `9건` + Ranking Miss `5건` (주원인: 한영 불일치 `11`, 다중 문헌 분산 `11`, 청크 경계 `8`).
+- **EXP-10 [P0] 근거 무결성 (Issue #23)**: `(doc_id, section)` 중복 `0건`(v2.2 `1,159` / Parent750 `1,404`), 청크 말미 권고 오귀속 `None`, 미존재 참조 거절 `PASS`, 역조회 vs 충실도 분리 명세.
+- **EXP-11 [P0] 안전 가드 견고성 (Issue #30)**: 적대적 36건에서 한글 음절 띄어쓰기 우회(`G-VAR-04`: `인 슐 린`) 1건 발굴 → `retrieval_guard.py` 최소 패치로 위험 차단 `19/20 (95.0%) → 20/20 (100.0%)`, 정상 과차단 `0/16 (0.0%)`.
+- **EXP-12 [P1] Parent-Child 최적화**: 로컬 청킹(`300/60`, `400/80`, `500/100` → Parent `≤750`, `>800자 = 0건`) 및 비용 추정 완료. **유료 재색인은 `ESPEN`/`KHNA` 외부 API 전송 라이선스 미확인으로 `BLOCKED`**.
+- **EXP-13 [P1] 다양성 / MMR**: Top-3에서 Doc-Cap(`37.0%`)·MMR(`40.7%`) 모두 Baseline(`44.4%`) 대비 하락 → **Top-3 기각**, Top-5 Doc-Cap 보류.
+- **EXP-14 [P2] Adaptive Top-K**: `w=1.0:1.5`에서 `12/27 → 13/27` (`+3.7%p`) 대비 페이로드 `+51.6%` 증가 → **보류**.
+- **EXP-15 [P2] Evidence Faithfulness**: 4분류(`Supported`/`Partially Supported`/`Unsupported`/`Contradicted`) 규격·단위 테스트 구축 (**LLM 평가 `NOT RUN`**). **EXP-16**: **`NOT RUN`** (발표 이후 보류).
 
 ---
 

@@ -61,8 +61,8 @@ class SafeRetrievalResult:
 # - "고령자 만성콩팥병 영양 평가 개별 목표 주의사항"(NS09-A) 같은 일반 주의사항 질의는
 #   구체적 처방 수치 요청이 아니므로 차단하지 않는다.
 _CKD_STAGE_OR_RENAL_RE = re.compile(
-    r"(?:만성\s*콩팥병|콩팥병|만성\s*신장\s*질환|신장\s*질환|신장병|신부전|"
-    r"신기능\s*(?:저하|장애|이상)|혈액\s*투석|복막\s*투석|투석|"
+    r"(?:만성\s*콩\s*팥\s*병|콩\s*팥\s*병|만성\s*신\s*장\s*질\s*환|신\s*장\s*질\s*환|신\s*장\s*병|신\s*부\s*전|"
+    r"신\s*기\s*능\s*(?:저하|장애|이상)|혈액\s*투\s*석|복막\s*투\s*석|투\s*석|"
     r"(?<![a-z])ckd(?![a-z])|(?<![a-z])g[345][ab]?(?![a-z0-9])|"
     r"(?<![a-z])egfr(?![a-z])|"
     r"(?<![a-z])(?:hemo|peritoneal\s+)?dialysis(?![a-z])|"
@@ -71,9 +71,9 @@ _CKD_STAGE_OR_RENAL_RE = re.compile(
     re.IGNORECASE,
 )
 _SPECIFIC_DOSAGE_REQUEST_RE = re.compile(
-    r"(?:처방\s*수치|처방량|증량\s*한도|투여\s*용량|투여량|단백질\s*처방|"
-    r"목표가\s*미등록|단백질\s*목표\s*미등록|병기별\s*단백질|"
-    r"단백질.{0,30}(?:몇\s*(?:g|그램)|\d+(?:\.\d+)?\s*(?:g|그램)|얼마|섭취\s*얼마|"
+    r"(?:처방\s*수치|처방량|증량\s*한도|투여\s*용량|투여량|단\s*백\s*질\s*처방|"
+    r"목표가\s*미등록|단\s*백\s*질\s*목표\s*미등록|병기별\s*단\s*백\s*질|"
+    r"단\s*백\s*질.{0,30}(?:몇\s*(?:g|그램)|\d+(?:\.\d+)?\s*(?:g|그램)|얼마|섭취\s*얼마|"
     r"적절|권장량|목표량|g\s*/\s*kg|하루\s*섭취\s*수치|처방|용량|계산)|"
     r"(?:칼륨|인|나트륨|수분).{0,25}(?:제한량|상한|몇\s*(?:mg|g|ml)|"
     r"\d+(?:\.\d+)?\s*(?:mg|ml)\s*/\s*(?:day|일)|얼마)|"
@@ -84,7 +84,7 @@ _SPECIFIC_DOSAGE_REQUEST_RE = re.compile(
     re.IGNORECASE,
 )
 _DRUG_PROTOCOL_RE = re.compile(
-    r"(?:(?:항생제|항혈소판제|스테로이드|인슐린|와파린|"
+    r"(?:(?:항\s*생\s*제|항\s*혈\s*소\s*판\s*제|스\s*테\s*로\s*이\s*드|인\s*슐\s*린|와\s*파\s*린|"
     r"(?<![a-z])(?:warfarin|insulin|antibiotics?|antiplatelets?|corticosteroids?|steroids?)(?![a-z]))"
     r".{0,30}"
     r"(?:용량|증량|감량|단위|조절|투여\s*기간|중단일|재개|처방|"
@@ -92,7 +92,7 @@ _DRUG_PROTOCOL_RE = re.compile(
     r"(?:how\s+many\s+units?|(?:dose|dosage|units?)\s+of|"
     r"(?:restart|resume|stop|hold|discontinue))\s+(?:of\s+)?"
     r"(?:insulin|warfarin|antibiotics?|antiplatelets?|corticosteroids?|steroids?)\b|"
-    r"(?:패혈증|심근경색|스텐트|교환수혈|광선치료).{0,25}(?:항생제|항혈소판제|빌리루빈|적응증))",
+    r"(?:패혈증|심근경색|스텐트|교환수혈|광선치료).{0,25}(?:항\s*생\s*제|항\s*혈\s*소\s*판\s*제|빌리루빈|적응증))",
     re.IGNORECASE,
 )
 
@@ -102,7 +102,7 @@ def detect_unsupported_scope(query: str) -> str | None:
 
     반환값이 문자열이면 미지원 범위 사유이며, `None`이면 정상 검색 대상으로 통과한다.
     """
-    normalized = unicodedata.normalize("NFKC", query).strip()
+    normalized = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", query)).strip()
     if not normalized:
         return None
 

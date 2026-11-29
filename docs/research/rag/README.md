@@ -1,7 +1,7 @@
 # NutriSight RAG — 버전별 문서 허브
 
-> 정리일: **2026-11-28 KST** · 기준 저장소: `HJ-GJ/NutriSight` (Upstream `AI-SMTP/NutriSight@4fdfedb`)  
-> 작업 브랜치: `exp/rag-v0-5-3-advanced-retrieval`
+> 정리일: **2026-11-30 KST** · 기준 저장소: `HJ-GJ/NutriSight` (Upstream `AI-SMTP/NutriSight@4fdfedb`)  
+> 작업 브랜치: `exp/rag-v0-5-4-evidence-quality`
 
 본 디렉터리는 NutriSight RAG(T2)의 현재 상태, 버전별 패치노트, 로드맵, 실험 계획·결과, T5 Agent 인계 문서 및 과거 아카이브를 **단일 진입점**으로 관리합니다.  
 원문 출처 메타데이터([`docs/research/rag-sources/`](../rag-sources/README.md)) 및 팀 공용 문서([`docs/research/README.md`](../README.md))는 기존 경로를 그대로 유지합니다.
@@ -12,17 +12,26 @@
 
 | 순서 | 문서 | 용도 |
 | --- | --- | --- |
-| 1 | [CURRENT.md](CURRENT.md) | **현재 상태 요약** — 최신 기준 SHA, v0.5.3 실측 결과, 누적 API 비용, 미해결 항목, 다음 게이트 |
-| 2 | [CHANGELOG.md](CHANGELOG.md) | **버전별 패치노트** — `v0.2`부터 `v0.5.3`까지 변경·검증·결정 이력 |
-| 3 | [ROADMAP.md](ROADMAP.md) | **개발 로드맵** — EXP-08 블라인드 평가 및 **v0.5.4 실제 RAG 모듈 구현 계획** |
-| 4 | [current/v0.5.3/](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) | **최신 실험 계획 및 1·2단계 결과 보고서** |
-| 5 | [handoff/](handoff/rag-agent-handoff.md) | **T5 Agent 연동 인계 자료** (계약, 안전 경계, Preview/Fast Handoff) |
+| 1 | [CURRENT.md](CURRENT.md) | **현재 상태 요약** — 최신 기준 SHA, v0.5.4/v0.5.3 실측 결과, 누적 API 비용, 미해결 항목, 다음 게이트 |
+| 2 | [CHANGELOG.md](CHANGELOG.md) | **버전별 패치노트** — `v0.2`부터 `v0.5.4`까지 변경·검증·결정 이력 |
+| 3 | [ROADMAP.md](ROADMAP.md) | **개발 로드맵** — EXP-08 블라인드 평가 및 **v0.5.4+ 실제 RAG 모듈 구현 계획** |
+| 4 | [current/v0.5.4/](current/v0.5.4/RAG_V0_5_4_FINAL_REPORT.md) | **최신 v0.5.4 Evidence Quality Upgrade 보고서 (EXP-09~16)** |
+| 5 | [current/v0.5.3/](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) | **v0.5.3 Advanced Retrieval 1·2단계 및 EXP-08 결과 보고서** |
+| 6 | [handoff/](handoff/rag-agent-handoff.md) | **T5 Agent 연동 인계 자료** (계약, 안전 경계, Preview/Fast Handoff) |
 
 ---
 
 ## 2. 문서 구조 및 아카이브 매핑
 
-### 현재 활성 실험 (`current/v0.5.3/`)
+### 현재 활성 연구 (`current/v0.5.4/`)
+- [RAG_V0_5_4_RESEARCH_PLAN.md](current/v0.5.4/RAG_V0_5_4_RESEARCH_PLAN.md) — v0.5.4 Evidence Quality Upgrade 연구 계획 및 라이선스·예산 경계
+- [EXP09_FAILURE_ANALYSIS.md](current/v0.5.4/EXP09_FAILURE_ANALYSIS.md) — EXP-09 기존 27문항 전수 실패 원인 분석표 및 우선순위
+- [EXP10_EVIDENCE_INTEGRITY.md](current/v0.5.4/EXP10_EVIDENCE_INTEGRITY.md) — EXP-10 근거 무결성 감사 (Issue #23, 유일성·오귀속·역조회 vs 충실도 분리)
+- [EXP11_GUARD_ROBUSTNESS.md](current/v0.5.4/EXP11_GUARD_ROBUSTNESS.md) — EXP-11 안전 가드 견고성 감사 (Issue #30 적대적 36건, `G-VAR-04` 우회 보완)
+- [EXP12_15_OFFLINE_EXPERIMENTS.md](current/v0.5.4/EXP12_15_OFFLINE_EXPERIMENTS.md) — EXP-12~16 로컬 청킹(유료 `BLOCKED`), 다양성/MMR, 적응형 Top-K, 충실도 규격
+- [RAG_V0_5_4_FINAL_REPORT.md](current/v0.5.4/RAG_V0_5_4_FINAL_REPORT.md) — v0.5.4 최종 종합 판정 보고서
+
+### 직전 활성 실험 (`current/v0.5.3/`)
 - [RAG_V0_5_3_EXPERIMENT_PLAN_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_EXPERIMENT_PLAN_2026-11-28.md) — v0.5.3 Advanced Retrieval 실험 계획 및 예산·채택 기준
 - [RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md) — 1단계 무비용 실험 결과 (EXP-01, EXP-04 BM25, EXP-05, EXP-06, EXP-07)
 - [RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) — 2단계 유료 실험 결과 (EXP-02a/02b, EXP-03 Parent-Child, 누적 비용 `$0.220489`)
