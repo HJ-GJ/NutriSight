@@ -41,6 +41,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dotenv import dotenv_values
@@ -128,6 +129,17 @@ def _read_rag_env(name: str, default: str = "") -> str:
     return default
 
 
+def _resolve_rag_path(raw: str, *, anchor: Path) -> str:
+    """상대 경로 RAG 설정을 실행 위치(CWD) 또는 기준 디렉터리(`anchor`) 기준으로 해석한다."""
+    candidate = Path(raw).expanduser()
+    if candidate.is_absolute() or candidate.exists():
+        return str(candidate)
+    anchored = anchor / candidate
+    if anchored.exists():
+        return str(anchored)
+    return str(candidate)
+
+
 def _build_chroma_search(_settings: Settings) -> GuidelineSearch:
     """`GUIDELINE_SEARCH=chroma` 선택 시에만 Chroma·OpenAI SDK와 색인을 지연 로드한다."""
     from app.recommender.chroma_search import (
@@ -139,7 +151,10 @@ def _build_chroma_search(_settings: Settings) -> GuidelineSearch:
     from app.recommender.rag_sources import DEFAULT_CHROMA_DIR
 
     model = _read_rag_env("RAG_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
-    persist_dir = _read_rag_env("RAG_CHROMA_DIR", str(DEFAULT_CHROMA_DIR))
+    persist_dir = _resolve_rag_path(
+        _read_rag_env("RAG_CHROMA_DIR", str(DEFAULT_CHROMA_DIR)),
+        anchor=BACKEND_ENV_FILE.parent,
+    )
     min_score = float(_read_rag_env("RAG_MIN_RELEVANCE_SCORE", str(DEFAULT_MIN_RELEVANCE_SCORE)))
     api_key = _read_rag_env("OPENAI_API_KEY")
     base_url = _read_rag_env("OPENAI_BASE_URL") or None
@@ -157,8 +172,14 @@ def _build_bm25_search(_settings: Settings) -> GuidelineSearch:
     from app.recommender.bm25_search import Bm25GuidelineSearch
     from app.recommender.rag_sources import DEFAULT_MANIFEST_PATH, DEFAULT_SOURCES_DIR
 
-    sources_dir = _read_rag_env("RAG_SOURCES_DIR", str(DEFAULT_SOURCES_DIR))
-    manifest_path = _read_rag_env("RAG_MANIFEST_PATH", str(DEFAULT_MANIFEST_PATH))
+    sources_dir = _resolve_rag_path(
+        _read_rag_env("RAG_SOURCES_DIR", str(DEFAULT_SOURCES_DIR)),
+        anchor=BACKEND_ENV_FILE.parent.parent,
+    )
+    manifest_path = _resolve_rag_path(
+        _read_rag_env("RAG_MANIFEST_PATH", str(DEFAULT_MANIFEST_PATH)),
+        anchor=BACKEND_ENV_FILE.parent,
+    )
     try:
         min_score = float(_read_rag_env("RAG_BM25_MIN_SCORE", "0.0"))
         return Bm25GuidelineSearch.from_sources_dir(

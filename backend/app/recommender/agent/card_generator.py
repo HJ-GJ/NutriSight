@@ -28,6 +28,7 @@ from app.services.item_rules import validate_generated_card
 from app.services.ports import (
     IntakeSummary,
     ModifiedBy,
+    PrescriptionType,
     RecommendationCard,
     RecommendationItem,
 )
@@ -44,11 +45,13 @@ class _SummaryOnlyPatientData:
     def __init__(self, patient_id: str, summary: IntakeSummary) -> None:
         self._patient_id = patient_id
         self._summary = summary
+        self.intake_called = False
 
     async def get_intake_summary(self, patient_id: str, days: int, on: date) -> IntakeSummary:
         del days, on
         if patient_id != self._patient_id:
             raise PermissionError(f"다른 환자 데이터 접근 차단: {patient_id}")
+        self.intake_called = True
         return self._summary
 
     async def get_recommendation(self, patient_id: str) -> RecommendationCard | None:
@@ -82,24 +85,37 @@ class _RecordingGuidelineSearch:
 
 
 def _verify_grounded_evidence(card: GeneratedCard, grounded_refs: set[tuple[str, str]]) -> None:
-    """모든 추천 항목의 `EvidenceRef`가 이번 실행에서 실제 검색된 근거인지 검증한다."""
+    """모든 추천 항목의 `EvidenceRef`가 이번 실행에서 실제 검색된 근거인지 검증한다.
+
+    - 카드 전체에서 최소 1건 이상의 실제 검증 근거가 인용되어야 한다.
+    - 임상 중재 항목(`MONITORING_REVIEW` 제외)은 반드시 1건 이상의 실제 검색 근거를 인용해야 한다.
+    - `MONITORING_REVIEW`는 근거 생략을 허용하되, 인용한 경우 실제 검색 결과에 존재해야 한다.
+    """
     if not card.items:
         raise GenerationError("생성된 추천 항목이 비어 있습니다.")
     if not grounded_refs:
         raise GenerationError("실제 검색된 가이드라인 근거가 없어 카드를 생성할 수 없습니다.")
+
+    total_verified_refs = 0
     unverified: list[str] = []
     for item in card.items:
         if not item.evidence:
-            unverified.append(f"{item.item_id}:<empty>")
+            if item.type is not PrescriptionType.MONITORING_REVIEW:
+                unverified.append(f"{item.item_id}:<empty>")
             continue
         for ref in item.evidence:
             if (ref.doc_id, ref.section) not in grounded_refs:
                 unverified.append(f"{item.item_id}:{ref.doc_id}::{ref.section}")
+            else:
+                total_verified_refs += 1
+
     if unverified:
         raise GenerationError(
             "실제 검색 결과에서 확인되지 않은 근거 인용이 포함되어 중단합니다: "
             + ", ".join(unverified)
         )
+    if total_verified_refs == 0:
+        raise GenerationError("카드에 실제 검색 근거가 인용된 항목이 하나도 없습니다.")
 
 
 class AgentRecommendationGenerator:
@@ -117,12 +133,13 @@ class AgentRecommendationGenerator:
     async def generate(self, patient_id: str, summary: IntakeSummary) -> GeneratedCard:
         """담당 환자의 추천 카드 초안을 생성하고 근거·규칙을 검증한다. 실패 시 `GenerationError`."""
         recorder = _RecordingGuidelineSearch(self._guideline_search)
+        patient_data = _SummaryOnlyPatientData(patient_id, summary)
         thread_id = f"cardgen_{uuid.uuid4().hex[:12]}"
         scope = PatientScope(
             patient_id=patient_id,
             thread_id=thread_id,
             on=summary.period_end,
-            patient_data=_SummaryOnlyPatientData(patient_id, summary),
+            patient_data=patient_data,
             guideline_search=recorder,
             cards=InMemoryChatCards(patient_id, thread_id, ()),
         )
@@ -135,6 +152,9 @@ class AgentRecommendationGenerator:
             raise GenerationError(f"카드 에이전트 모델 호출 실패: {type(err).__name__}") from err
         except Exception as err:
             raise GenerationError(f"카드 에이전트 실행 오류: {type(err).__name__}") from err
+
+        if not patient_data.intake_called:
+            raise GenerationError("섭취 요약 도구(get_intake_summary) 조회 없이 생성된 카드입니다.")
 
         structured = result.get("structured_response")
         if not isinstance(structured, CardOutput):

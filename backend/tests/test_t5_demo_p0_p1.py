@@ -336,9 +336,25 @@ async def test_p1_agent_recommender_rejects_ungrounded_evidence_and_model_error(
     with pytest.raises(GenerationError, match="확인되지 않은 근거"):
         await gen_bad.generate(PATIENT_WITH_TIE, summary)
 
-    # 2) 검색 도구 미호출(근거 없음) 시 차단
+    # 2) 섭취 요약 도구 미호출 시 차단
+    no_intake_model = _CardScriptedModel(
+        script=[
+            (
+                None,
+                AIMessage(content=_make_card_json("espen_geriatrics", "R20", date(2026, 12, 5))),
+            ),
+        ],
+    )
+    gen_no_intake = AgentRecommendationGenerator(
+        model=no_intake_model, guideline_search=approved_bm25
+    )
+    with pytest.raises(GenerationError, match="get_intake_summary"):
+        await gen_no_intake.generate(PATIENT_WITH_TIE, summary)
+
+    # 3) 섭취 요약은 호출했으나 검색 도구 미호출(근거 없음) 시 차단
     no_search_model = _CardScriptedModel(
         script=[
+            (None, _tool_calls_msg(("c1", SUMMARY_TOOL, {"days": 14}))),
             (
                 None,
                 AIMessage(content=_make_card_json("espen_geriatrics", "R20", date(2026, 12, 5))),
@@ -351,11 +367,53 @@ async def test_p1_agent_recommender_rejects_ungrounded_evidence_and_model_error(
     with pytest.raises(GenerationError, match="실제 검색된 가이드라인 근거가 없어"):
         await gen_no_search.generate(PATIENT_WITH_TIE, summary)
 
-    # 3) 모델 오류 시 GenerationError로 안전 변환
+    # 4) 모델 오류 시 GenerationError로 안전 변환
     failing_model = _CardScriptedModel(script=[], fail_on_call=True)
     gen_fail = AgentRecommendationGenerator(model=failing_model, guideline_search=approved_bm25)
     with pytest.raises(GenerationError, match="모델 호출 실패"):
         await gen_fail.generate(PATIENT_WITH_TIE, summary)
+
+    # 5) 근거가 있는 임상 항목 + 근거 없는 MONITORING_REVIEW 항목 조합은 통과 (실제 Claude 패턴)
+    real_hits = await approved_bm25.search("노인 영양불량 단백질 권장 섭취량", limit=3)
+    assert real_hits
+    mixed_card = CardOutput(
+        items=[
+            DraftItem(
+                item_id="ons_protein",
+                type=PrescriptionType.ONS,
+                title="고단백 ONS 하루 400 kcal",
+                detail="",
+                duration_days=14,
+                review_date=None,
+                evidence=[EvidenceIn(doc_id=real_hits[0].doc_id, section=real_hits[0].section)],
+            ),
+            DraftItem(
+                item_id="review_7d",
+                type=PrescriptionType.MONITORING_REVIEW,
+                title="7일 후 섭취 추이 재평가",
+                detail="",
+                duration_days=None,
+                review_date="2026-12-05",  # type: ignore[arg-type]
+                evidence=[],
+            ),
+        ],
+        cautions=["최종 처방 확정은 의료진이 수행합니다."],
+    ).model_dump_json()
+    mixed_model = _CardScriptedModel(
+        script=[
+            (
+                None,
+                _tool_calls_msg(
+                    ("c1", SUMMARY_TOOL, {"days": 14}),
+                    ("c2", SEARCH_TOOL, {"query": "노인 영양불량 단백질 권장 섭취량"}),
+                ),
+            ),
+            (None, AIMessage(content=mixed_card)),
+        ]
+    )
+    gen_mixed = AgentRecommendationGenerator(model=mixed_model, guideline_search=approved_bm25)
+    generated = await gen_mixed.generate(PATIENT_WITH_TIE, summary)
+    assert len(generated.items) == 2
 
 
 @pytest.mark.asyncio
