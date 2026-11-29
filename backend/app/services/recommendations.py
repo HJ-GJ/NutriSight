@@ -2,10 +2,12 @@
 
 모든 카드 항목 수정은 `save_items`를 거친다. PATCH 경로(`edit_by_doctor`)는 현재 카드를 읽어
 `merge_doctor_edit`로 항목을 만든 뒤 `save_items`를 부르고, 포트 경로는 병합 없이 부른다.
+대화 경로(`edit_by_chat`)는 환자 소속·기대 시각·의사 항목 보존을 검사한 뒤 부른다.
 확정(`confirm_recommendation`)은 고른 항목으로 처방을 만들고 같은 트랜잭션에서 카드를
 `confirmed`로 바꾼다. 수정·확정의 0행 원인 판정은 `_raise_unchanged` 하나가 맡는다.
 서비스는 연결을 열거나 닫지 않고 커밋·발행하지 않는다. 이벤트는 `WriteResult.events`로 돌려준다.
-`ItemEdit`는 `item_rules`에 있고 기존 import를 위해 이 모듈에서도 그대로 쓸 수 있다.
+`ItemEdit`는 `item_rules`, `StaleRecommendationError`는 `ports`에 있고 기존 import를 위해 이
+모듈에서도 그대로 쓸 수 있다.
 """
 
 from __future__ import annotations
@@ -17,26 +19,22 @@ from datetime import datetime
 from app.events.bus import Event
 from app.services import prescriptions as rx_service
 from app.services.clock import bump_after, format_app_timestamp
-from app.services.item_rules import ItemEdit, check_thread_id, validate_items
+from app.services.item_rules import ItemEdit, check_thread_id, merge_chat_edit, validate_items
 from app.services.patients import require_patient
 from app.services.ports import (
     ModifiedBy,
-    PatientDataError,
     RecommendationCard,
     RecommendationItem,
     RecommendationNotEditableError,
     RecommendationNotFoundError,
     RecommendationStatus,
+    StaleRecommendationError,
 )
 from app.services.unit_of_work import WriteResult
 from app.storage import recommendations as rec_store
 from app.storage.recommendations import PrescriptionRecord
 
 UPDATED_EVENT = "recommendation.updated"
-
-
-class StaleRecommendationError(PatientDataError):
-    """`expected_updated_at`이 저장된 `updated_at`과 다르다(다른 수정이 먼저 커밋됐다)."""
 
 
 class UnknownItemError(ValueError):
@@ -103,7 +101,11 @@ def _raise_unchanged(
     if expected_updated_at is None:
         # 같은 쓰기 트랜잭션에서 읽은 active 카드가 가드 없이 0행일 수는 없다.
         raise RuntimeError(f"active 카드 {action}이 0행이다(불변식 위반): {recommendation_id}")
-    raise StaleRecommendationError(
+    raise _stale_error(recommendation_id, expected_updated_at)
+
+
+def _stale_error(recommendation_id: str, expected_updated_at: str) -> StaleRecommendationError:
+    return StaleRecommendationError(
         f"카드가 이미 바뀌었다: {recommendation_id} (기대 {expected_updated_at})"
     )
 
@@ -165,6 +167,35 @@ def edit_by_doctor(
     items = merge_doctor_edit(card.items, inputs)
     return save_items(
         conn, recommendation_id, items, ModifiedBy.DOCTOR, None, expected_updated_at, now
+    )
+
+
+def edit_by_chat(
+    conn: sqlite3.Connection,
+    patient_id: str,
+    recommendation_id: str,
+    edits: tuple[RecommendationItem, ...],
+    thread_id: str,
+    expected_updated_at: str,
+    now: datetime,
+) -> WriteResult[RecommendationCard]:
+    """대화 경로. 소속·기대 시각·의사 항목 보존을 검사하고 병합한 항목을 `save_items`로 저장한다.
+
+    판정 순서: 카드 없음·다른 환자의 카드 → `RecommendationNotFoundError`, 기대 시각 불일치 →
+    `StaleRecommendationError`, 의사 항목 누락 → `DoctorItemRemovedError`, 나머지는 `save_items`의
+    규칙(항목·`thread_id` 위반 → `ValueError`, active 아님 → `RecommendationNotEditableError`).
+    기대 시각을 병합 전에 보는 것은 옛 카드 기준 요청이 의사 항목 누락으로 분류되지 않게 하려는
+    것이다. 대화 수정은 이 함수로만 한다(포트 경로는 의사 항목 보존을 검사하지 않는다).
+    호출자는 검사와 저장이 갈라지지 않게 쓰기 트랜잭션(`BEGIN IMMEDIATE`) 안에서 부른다.
+    """
+    card = _require_card(conn, recommendation_id)
+    if card.patient_id != patient_id:
+        raise RecommendationNotFoundError(f"이 환자의 추천 카드가 아니다: {recommendation_id}")
+    if format_app_timestamp(card.updated_at) != expected_updated_at:
+        raise _stale_error(recommendation_id, expected_updated_at)
+    items = merge_chat_edit(card.items, edits)
+    return save_items(
+        conn, recommendation_id, items, ModifiedBy.CHAT, thread_id, expected_updated_at, now
     )
 
 

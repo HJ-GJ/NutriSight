@@ -1,7 +1,7 @@
 """앱 lifespan의 런타임 단계(버스 루프 묶기·시계 고정)와 종료 정책 테스트 (스펙 3.2 종료 정책).
 
 시드 DB(D=2026-12-05)를 `VAR_DIR`에 복사해 시작한다. 종료 순서를 한 루프 안에서 결정적으로
-보기 위해 lifespan 컨텍스트(`app.router.lifespan_context`)를 테스트 루프에서 직접 돌린다.
+보기 위해 lifespan 컨텍스트를 테스트 루프에서 직접 돌린다(`tests/lifespan_support.py`).
 재시작과 시계 확인은 실제 진입 경로인 `TestClient`로 한다. 기다림은 모두 `TIMEOUT` 상한을 둔다.
 """
 
@@ -10,14 +10,11 @@ from __future__ import annotations
 import asyncio
 import inspect
 import threading
-from collections.abc import AsyncIterator, Awaitable
-from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import wiring
@@ -32,6 +29,16 @@ from app.storage.errors import AppLockedError
 from tests.app_lock import assert_lock_free, assert_lock_held
 from tests.conftest import install_app_db
 from tests.contracts.patient_data import build_items
+from tests.lifespan_support import (
+    Running,
+    lifespan_cm,
+    record_checkpointer_close,
+    record_lock_release,
+    start_app,
+    start_fails,
+)
+from tests.lifespan_support import app_db as app_db  # fixture 재사용
+from tests.lifespan_support import running as running  # fixture 재사용
 from tests.services.cards import read_card
 from tests.services.gates import ThreadGate
 from tests.services.generation import (
@@ -54,63 +61,11 @@ DEMO_DAYS = {DEMO, DEMO + timedelta(days=1)}
 
 
 @pytest.fixture
-def app_db(monkeypatch: pytest.MonkeyPatch, isolated_var_dir: Path, seeded_db: Path) -> Path:
-    """`DEMO_DATE`를 시연일로 고정하고 시드 DB를 `VAR_DIR/app.db`로 복사한다."""
-    monkeypatch.setenv("DEMO_DATE", DEMO.isoformat())
-    return install_app_db(isolated_var_dir, seeded_db)
-
-
-@pytest.fixture
 def gated_generator(monkeypatch: pytest.MonkeyPatch) -> ScriptedGenerator:
     """풀지 않는 `asyncio.Event`에서 멈추는 생성기를 `RECOMMENDER=gated`로 등록한다."""
     generator = ScriptedGenerator(gate=asyncio.Event())
     monkeypatch.setitem(wiring.RECOMMENDATION_GENERATORS, GATED, lambda settings: generator)
     return generator
-
-
-def _lifespan(app: FastAPI) -> AbstractAsyncContextManager[None]:
-    return app.router.lifespan_context(app)
-
-
-async def _start_fails(app: FastAPI) -> None:
-    """시작만 한다. 시작이 실패해야 하는 테스트에서 `pytest.raises` 안에서 부른다."""
-    await _lifespan(app).__aenter__()
-
-
-class _Running:
-    """`__aenter__`·`__aexit__`를 나눠 부르는 lifespan. 종료는 한 번만 한다."""
-
-    def __init__(self, app: FastAPI) -> None:
-        self._cm = _lifespan(app)
-        self._started = False
-        self._stopped = False
-
-    async def start(self) -> None:
-        await self._cm.__aenter__()
-        self._started = True
-
-    def stop(self) -> Awaitable[bool | None]:
-        """종료 코루틴을 돌려준다. 부르는 순간 종료한 것으로 표시해 정리에서 다시 닫지 않는다."""
-        if not self._started or self._stopped:
-            return asyncio.sleep(0)
-        self._stopped = True
-        return self._cm.__aexit__(None, None, None)
-
-
-@pytest.fixture
-async def running() -> AsyncIterator[list[_Running]]:
-    """테스트가 만든 `_Running`을 모은다. 테스트가 중간에 실패해도 닫지 않은 것을 닫는다."""
-    started: list[_Running] = []
-    yield started
-    for item in started:
-        await asyncio.wait_for(item.stop(), TIMEOUT * 2)
-
-
-async def _start(app: FastAPI, running: list[_Running]) -> _Running:
-    item = _Running(app)
-    running.append(item)
-    await item.start()
-    return item
 
 
 # ---- 시작: 시계 고정·버스 루프 ----
@@ -143,7 +98,7 @@ def test_clock_uses_seed_meta_demo_date_not_setting(
 async def test_bus_is_bound_to_running_loop_after_start(app_db: Path) -> None:
     app = create_app(Settings())
 
-    async with _lifespan(app):
+    async with lifespan_cm(app):
         async with app.state.event_bus.subscribe():
             assert app.state.event_bus.subscriber_count == 1
 
@@ -158,7 +113,7 @@ async def test_start_failure_after_lock_closes_runtime_and_releases_lock(
     app = create_app(settings)
 
     with pytest.raises(LookupError):
-        await _start_fails(app)
+        await start_fails(app)
 
     assert_lock_free(settings)
     assert app.state.runtime.closed
@@ -173,11 +128,11 @@ async def test_start_failure_after_lock_closes_runtime_and_releases_lock(
 
 
 async def test_shutdown_cancels_waiting_generations_without_cards(
-    app_db: Path, gated_generator: ScriptedGenerator, running: list[_Running]
+    app_db: Path, gated_generator: ScriptedGenerator, running: list[Running]
 ) -> None:
     settings = Settings(recommender=GATED)
     app = create_app(settings)
-    lifespan = await _start(app, running)
+    lifespan = await start_app(app, running)
     locks = RecordingLocks()
     deps = replace(app.state.recommendation_deps, locks=locks)
 
@@ -202,7 +157,7 @@ async def test_shutdown_cancels_waiting_generations_without_cards(
 
 
 async def test_shutdown_waits_running_port_write_before_releasing_lock(
-    app_db: Path, monkeypatch: pytest.MonkeyPatch, running: list[_Running]
+    app_db: Path, monkeypatch: pytest.MonkeyPatch, running: list[Running]
 ) -> None:
     add_card(app_db, CARD_ID)
     items: tuple[RecommendationItem, ...] = build_items("doc")
@@ -222,18 +177,12 @@ async def test_shutdown_waits_running_port_write_before_releasing_lock(
 
     monkeypatch.setattr(runtime.writer, "shutdown", spying_shutdown)
 
-    # 잠금을 놓는 순간 카드가 이미 커밋돼 있었는지 기록한다. lifespan은 시작 때 잡은 잠금의
-    # `release`를 정리 대상으로 묶으므로 시작 전에 바꾼다.
+    # 잠금을 놓는 순간 카드가 이미 커밋돼 있었는지 기록한다(시작 전에 건다).
     items_at_release: list[tuple[RecommendationItem, ...]] = []
-    real_release = AppLock.release
-
-    def recording_release(self: AppLock) -> None:
-        if self._fd is not None and self._path == storage_paths(settings).app_lock:
-            items_at_release.append(read_card(app_db, CARD_ID).items)
-        real_release(self)
-
-    monkeypatch.setattr(AppLock, "release", recording_release)
-    lifespan = await _start(app, running)
+    record_lock_release(
+        monkeypatch, settings, lambda: items_at_release.append(read_card(app_db, CARD_ID).items)
+    )
+    lifespan = await start_app(app, running)
     caller = asyncio.create_task(
         app.state.patient_data.update_recommendation(CARD_ID, items, ModifiedBy.DOCTOR, None)
     )
@@ -260,11 +209,11 @@ async def test_shutdown_waits_running_port_write_before_releasing_lock(
 
 
 async def test_restart_with_same_settings_after_shutdown(
-    app_db: Path, gated_generator: ScriptedGenerator, running: list[_Running]
+    app_db: Path, gated_generator: ScriptedGenerator, running: list[Running]
 ) -> None:
     settings = Settings(recommender=GATED)
     first_app = create_app(settings)
-    lifespan = await _start(first_app, running)
+    lifespan = await start_app(first_app, running)
     pending = asyncio.create_task(
         create_recommendation(PATIENT, mode="manual", deps=first_app.state.recommendation_deps)
     )
@@ -274,7 +223,7 @@ async def test_restart_with_same_settings_after_shutdown(
         await asyncio.wait_for(pending, TIMEOUT)
 
     second_app = create_app(settings)
-    async with _lifespan(second_app):
+    async with lifespan_cm(second_app):
         assert second_app.state.runtime is not first_app.state.runtime
         assert second_app.state.runtime.clock.now().date() in DEMO_DAYS
         assert_lock_held(settings)
@@ -299,11 +248,13 @@ def test_restart_through_test_client(app_db: Path) -> None:
 @pytest.mark.parametrize(
     ("target", "attr"), [("tasks", "cancel_all"), ("writer", "shutdown")], ids=["tasks", "writer"]
 )
-async def test_lock_is_released_even_when_runtime_close_fails(
+async def test_checkpointer_closes_and_lock_released_even_when_runtime_close_fails(
     app_db: Path, monkeypatch: pytest.MonkeyPatch, target: str, attr: str
 ) -> None:
     settings = Settings()
     app = create_app(settings)
+    order: list[str] = []
+    record_lock_release(monkeypatch, settings, lambda: order.append("lock"))
 
     def broken() -> None:
         raise OSError("정리 실패")
@@ -311,20 +262,23 @@ async def test_lock_is_released_even_when_runtime_close_fails(
     monkeypatch.setattr(getattr(app.state.runtime, target), attr, broken)
 
     with pytest.raises(OSError, match="정리 실패"):
-        async with _lifespan(app):
+        async with lifespan_cm(app):
             assert_lock_held(settings)
+            slot = app.state.chat_deps.checkpointer
+            record_checkpointer_close(slot, monkeypatch, lambda: order.append("checkpointer"))
 
+    assert order == ["checkpointer", "lock"]
     assert_lock_free(settings)
 
 
 async def test_entering_lifespan_twice_on_same_app_is_rejected(app_db: Path) -> None:
     settings = Settings()
     app = create_app(settings)
-    async with _lifespan(app):
+    async with lifespan_cm(app):
         assert not app.state.runtime.closed
 
     with pytest.raises(RuntimeError, match="앱 인스턴스는 한 번만 시작한다"):
-        await _start_fails(app)
+        await start_fails(app)
 
     assert_lock_free(settings)
 
@@ -337,7 +291,7 @@ async def test_app_can_restart_after_start_failed_before_lock(
     bad_app = create_app(Settings())
     for _ in range(2):
         with pytest.raises(ConfigError):
-            await _start_fails(bad_app)
+            await start_fails(bad_app)
     assert not bad_app.state.runtime.closed
 
     monkeypatch.setenv("DEMO_DATE", DEMO.isoformat())
@@ -347,10 +301,10 @@ async def test_app_can_restart_after_start_failed_before_lock(
     held.acquire()
     try:
         with pytest.raises(AppLockedError):
-            await _start_fails(app)
+            await start_fails(app)
     finally:
         held.release()
 
-    async with _lifespan(app):
+    async with lifespan_cm(app):
         assert app.state.runtime.clock.now().date() in DEMO_DAYS
     assert app.state.runtime.closed

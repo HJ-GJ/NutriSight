@@ -6,12 +6,14 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.errors import http_errors
+from app.services.chat import ThreadBusyError
 from app.services.ports import (
     PatientNotFoundError,
     RecommendationNotEditableError,
     RecommendationNotFoundError,
 )
 from app.services.recommendations import StaleRecommendationError, UnknownItemError
+from app.services.threads import ThreadNotFoundError
 
 
 @pytest.mark.parametrize(
@@ -22,6 +24,8 @@ from app.services.recommendations import StaleRecommendationError, UnknownItemEr
         (RecommendationNotEditableError("확정된 카드"), 409, "not_editable"),
         (StaleRecommendationError("시각 불일치"), 409, "stale"),
         (UnknownItemError("없는 항목: rx9"), 422, "없는 항목: rx9"),
+        (ThreadNotFoundError("대화 스레드가 없다: thr_x"), 404, "대화 스레드가 없다: thr_x"),
+        (ThreadBusyError("이미 실행 중인 대화다: thr_x"), 409, "thread_busy"),
     ],
 )
 def test_domain_errors_become_http_errors(error: Exception, status: int, detail: str) -> None:

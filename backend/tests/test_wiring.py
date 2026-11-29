@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 from pathlib import Path
 from typing import ClassVar
 
@@ -16,6 +18,7 @@ from app.main import create_app
 from app.nutrition.engine import RuleBasedNutritionEngine
 from app.nutrition.fake import FakeNutritionEngine
 from app.nutrition.types import NutritionEngine
+from app.recommender.agent.fake_model import FakeChatModel
 from app.recommender.fake_generator import FakeRecommendationGenerator
 from app.recommender.fake_guideline import FakeGuidelineSearch
 from app.services import sqlite_patient_data
@@ -23,6 +26,7 @@ from app.services.fake_patient_data import FakePatientData
 from app.services.generation import PatientLocks
 from app.services.runtime import AppRuntime
 from app.services.sqlite_patient_data import SqlitePatientData
+from tests.support.settings import real_agent_settings
 
 # (설정 필드, app.state 속성, 등록부 이름)
 CONTRACTS: tuple[tuple[str, str, str], ...] = (
@@ -232,7 +236,7 @@ def test_generator_alternative_is_used_by_recommendation_deps(
     assert app.state.recommendation_deps.generator is alternative
 
 
-@pytest.mark.parametrize("setting", CONTRACT_IDS)
+@pytest.mark.parametrize("setting", [*CONTRACT_IDS, "agent"])
 def test_unregistered_name_raises_config_error(setting: str) -> None:
     settings = Settings(_env_file=None, **{setting: "missing"})
 
@@ -285,3 +289,132 @@ def test_unknown_fake_intake_scenario_from_env_raises_config_error(
 
     with pytest.raises(ConfigError, match="FAKE_INTAKE_SCENARIOS"):
         create_app()
+
+
+def test_agent_models_register_fake_and_real() -> None:
+    assert set(wiring.AGENT_MODELS) == {"fake", "real"}
+
+
+def test_fake_agent_token_delay_follows_settings() -> None:
+    model = wiring.AGENT_MODELS["fake"](Settings(_env_file=None, fake_agent_token_delay_s=0.5))
+
+    assert isinstance(model, FakeChatModel)
+    assert model.token_delay_s == pytest.approx(0.5)
+
+
+def test_registered_agent_model_alternative_is_selected_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alternative = FakeChatModel(token_delay_s=0.0)
+    received: list[Settings] = []
+
+    def factory(settings: Settings) -> FakeChatModel:
+        received.append(settings)
+        return alternative
+
+    monkeypatch.setitem(wiring.AGENT_MODELS, "alt", factory)
+    settings = Settings(_env_file=None, agent="alt")
+
+    # 기본 `sqlite` 포트는 생성 때 DB 파일을 열지 않는다.
+    components = wiring.build_components(
+        settings, AppRuntime.create(storage_paths(settings).app_db)
+    )
+
+    assert components.agent_model is alternative
+    assert received == [settings]
+
+
+def test_create_app_rejects_real_agent_without_api_key() -> None:
+    with pytest.raises(ConfigError, match=r"^AGENT=real requires ANTHROPIC_API_KEY$"):
+        create_app(real_agent_settings(anthropic_api_key=None))
+
+
+@pytest.mark.parametrize("api_key", ["", "   "])
+def test_real_agent_with_blank_api_key_raises_config_error(api_key: str) -> None:
+    with pytest.raises(ConfigError, match=r"^AGENT=real requires ANTHROPIC_API_KEY$"):
+        wiring.AGENT_MODELS["real"](real_agent_settings(anthropic_api_key=api_key))
+
+
+def test_real_agent_builds_chat_anthropic_from_settings() -> None:
+    from langchain_anthropic import ChatAnthropic
+
+    settings = real_agent_settings(
+        anthropic_api_key="  sk-test-not-real  ",
+        agent_model="claude-test-model",
+        agent_effort="low",
+        agent_max_tokens=1234,
+        agent_turn_timeout_s=45.0,
+    )
+
+    model = wiring.AGENT_MODELS["real"](settings)
+
+    assert isinstance(model, ChatAnthropic)
+    assert model.model == "claude-test-model"
+    assert model.anthropic_api_key.get_secret_value() == "sk-test-not-real"
+    assert model.max_tokens == 1234
+    assert model.reasoning_effort == "low"
+    assert model.thinking is None
+    assert model.default_request_timeout == pytest.approx(45.0)
+    assert model.max_retries == 1
+
+
+def test_real_agent_pins_anthropic_base_url_regardless_of_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from langchain_anthropic import ChatAnthropic
+
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://base-url.invalid")
+    monkeypatch.setenv("ANTHROPIC_API_URL", "https://api-url.invalid")
+    monkeypatch.setenv("LANGSMITH_GATEWAY", "https://gateway.invalid")
+
+    model = wiring.AGENT_MODELS["real"](real_agent_settings())
+
+    assert isinstance(model, ChatAnthropic)
+    assert model.anthropic_api_url == "https://api.anthropic.com"
+    # `_async_client`는 비공개 속성이다. 키가 실제로 갈 호스트를 보려고 쓴다(네트워크 호출 없음).
+    assert str(model._async_client.base_url).rstrip("/") == "https://api.anthropic.com"
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high"])
+def test_real_agent_request_payload_carries_effort_and_adaptive_thinking(effort: str) -> None:
+    from langchain_anthropic import ChatAnthropic
+    from langchain_core.messages import HumanMessage
+
+    model = wiring.AGENT_MODELS["real"](real_agent_settings(agent_effort=effort))
+    assert isinstance(model, ChatAnthropic)
+    assert model.model == "claude-opus-5-5"
+
+    # `_get_request_payload`는 langchain-anthropic의 비공개 메서드다. 네트워크 없이 요청 본문을
+    # 보려고 쓴다. 라이브러리 버전을 올려 이름·형태가 바뀌면 이 테스트를 함께 고친다.
+    payload = model._get_request_payload([HumanMessage("안녕하세요")])
+
+    assert payload["output_config"]["effort"] == effort
+    assert payload["thinking"]["type"] == "adaptive"
+    assert "budget_tokens" not in payload["thinking"]
+    assert payload["max_tokens"] == 8000
+
+
+def test_importing_app_main_does_not_load_langchain_anthropic(
+    clean_settings_env: pytest.MonkeyPatch,
+) -> None:
+    # `clean_settings_env`가 `AGENT`를 지운 환경(기본값 `fake`)을 하위 프로세스가 물려받는다.
+    # 하위 프로세스는 conftest를 거치지 않으므로 `app.main` import 전에 dotenv 읽기를 꺼
+    # `backend/.env`를 막는다.
+    code = (
+        "import sys\n"
+        "from app.config import Settings\n"
+        "Settings.model_config['env_file'] = None\n"
+        "assert Settings.model_config.get('env_file') is None, 'dotenv must be disabled'\n"
+        "import app.main\n"
+        "assert 'langchain_anthropic' not in sys.modules\n"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(wiring.__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr

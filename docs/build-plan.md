@@ -88,12 +88,12 @@ frontend (실제) → api/ 라우터 (실제) → services/ · IntakeEstimator �
 | 섭취 추정 | `FakeEstimator`: 정해진 비율을 돌려주고 판단 불가 칸·품질 문제를 섞는다. `estimate_basis = "vlm:fake"` | VLM 어댑터 (비전 트랙) |
 | 영양 계산·경고 | 고정값을 돌려주는 함수 | 순수 함수 구현 (판단 알고리즘 트랙) |
 | 가이드라인 검색 | 고정 구절 2~3개를 돌려주는 `FakeGuidelineSearch` | BM25 또는 임베딩 검색 (RAG 트랙) |
-| 에이전트 (화면용) | `FakeAgent`: LLM 없이 고정 추천 카드와 고정 토큰 스트림, 도구 호출 이벤트를 보낸다 | 실제 `create_agent` |
-| 에이전트 (기술 위험 확인용) | 실제 `create_agent` + 더미 도구 | 실제 도구 |
+| 에이전트 (화면용) | `FakeAgent`: 별도 가짜 에이전트가 아니라 **가짜 채팅 모델(`FakeChatModel`) + 실제와 같은 `create_agent` 그래프**다. LLM 없이 질문 문구(`수정`·`추가`, `근거`·`가이드라인`)에 따라 도구를 부르고 고정 문장을 어절 조각으로 낸다. 도구·체크포인터·SSE·실패 복구는 실제 경로를 그대로 탄다. `AGENT=fake`(기본) | `AGENT=real`: 같은 그래프에 `ChatAnthropic`만 바꿔 끼운다 |
+| 에이전트 (기술 위험 확인용) | 확인 스크립트(`scripts.check_agent_risks`)가 실제 모델로 구조화 출력(R1)과 thinking 왕복(R2)을 확인한다. 모의 환자 데이터와 메모리 체크포인터를 쓴다 | 실제 카드 생성기 전환(후속) |
 | 데이터 접근 | 처음부터 SQLite와 시드(`data/seed/demo_seed.json`) | — |
 
 - 더미에도 **지연(2~5초)과 실패 경우**를 넣는다. 처리 상태 화면(④)과 실패 처리 화면을 더미 단계에서 확인하기 위함이다.
-- 구현 선택은 설정값으로 바꾼다. 예: `INTAKE_ADAPTER=fake|<vlm 이름>`, `GUIDELINE_SEARCH=fake|bm25`, `AGENT=fake|real`. 시연 중 실제 연동이 실패하면 더미로 되돌려 흐름을 보여줄 수 있다.
+- 구현 선택은 설정값으로 바꾼다. 예: `INTAKE_ADAPTER=fake|<vlm 이름>`, `GUIDELINE_SEARCH=fake|bm25`, `AGENT=fake|real`(`real`은 `ANTHROPIC_API_KEY`가 필요하고, 모델·effort·시간 제한은 `AGENT_MODEL`·`AGENT_EFFORT`·`AGENT_TURN_TIMEOUT_S` 등으로 정한다. 상세는 `docs/specs/backend-contracts.md`). 시연 중 실제 연동이 실패하면 더미로 되돌려 흐름을 보여줄 수 있다.
 
 ## 4. 병행 트랙과 계약
 
@@ -155,7 +155,7 @@ Fake와 실제 구현이 **같은 테스트**를 통과하면 바꿔 끼울 수 
 | **RAG** | `GuidelineSearch` | T1 후 | **T5(#6) 후** | 가이드라인 검색을 부르는 것은 에이전트 도구(`search_guidelines`)뿐이고, 도구 생성기는 T5에 있다. |
 
 - 세 트랙 모두 **T1이 끝나면 바로 실제 구현을 개발하고 계약 테스트로 검증할 수 있다.** 흐름에서 동작을 확인하는 시점만 다르다.
-- `PatientDataPort`는 병행 트랙이 아니라 통합 담당이 T4에서 실제 구현으로 바꾼다. 에이전트 자체(`FakeAgent` → 실제 `create_agent`)는 T5 이후다.
+- `PatientDataPort`는 병행 트랙이 아니라 통합 담당이 T4에서 실제 구현으로 바꾼다. 에이전트 자체는 T5에서 가짜 채팅 모델과 실제 모델이 같은 `create_agent` 그래프를 쓰도록 만들었다(`AGENT=fake|real`). 추천 카드 생성기를 실제 에이전트로 바꾸는 일(`RECOMMENDATION_GENERATORS` 등록)은 T5 이후다.
 
 ### 6-3. 교체 순서 (제안)
 
@@ -164,7 +164,7 @@ Fake와 실제 구현이 **같은 테스트**를 통과하면 바꿔 끼울 수 
 1. **판단 알고리즘**(T3·T4 이후): 외부 호출이 없는 순수 함수라 가장 빨리 끝난다. 경고·추천 흐름이 실제 시드 이력으로 움직이기 시작한다.
 2. **섭취 추정**(T3 이후): `FakeEstimator`를 선정한 VLM 어댑터로 바꾼다.
 3. **RAG**(T5 이후): `FakeGuidelineSearch`를 실제 검색으로 바꾼다. 에이전트 답변의 근거가 실제 문서가 된다. T5 전까지 RAG 트랙은 계약 테스트와 검색 품질 확인에 집중한다.
-4. **에이전트**(T5 이후): 더미 도구를 실제 서비스 함수로 바꾸고, 마지막으로 `FakeAgent`를 실제 에이전트로 바꾼다.
+4. **에이전트**(T5 이후): 도구는 T5에서 이미 실제 서비스 함수를 쓴다. 마지막으로 `AGENT=real`로 채팅 모델을 실제 모델로 바꾸고, 확인 스크립트로 두 위험을 확인한다. 추천 카드 생성기의 실제 에이전트 전환은 그 결과를 보고 정한다.
 
 교체할 때마다 계약 테스트와 업로드부터 처방 확정까지의 흐름을 한 번 돌려 본다.
 

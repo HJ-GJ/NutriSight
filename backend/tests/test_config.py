@@ -116,9 +116,15 @@ def test_settings_reads_pipeline_overrides(clean_settings_env: pytest.MonkeyPatc
         ("INTAKE_TIMEOUT_S", "-1", "intake_timeout_s"),
         ("INTAKE_AUTO_RETRIES", "-1", "intake_auto_retries"),
         ("UPLOAD_MAX_BYTES", "0", "upload_max_bytes"),
+        ("AGENT_MAX_TOKENS", "0", "agent_max_tokens"),
+        ("AGENT_TURN_TIMEOUT_S", "0", "agent_turn_timeout_s"),
+        ("AGENT_TURN_TIMEOUT_S", "-1", "agent_turn_timeout_s"),
+        ("FAKE_AGENT_TOKEN_DELAY_S", "-1", "fake_agent_token_delay_s"),
+        ("AGENT_EFFORT", "max", "agent_effort"),
+        ("AGENT_EFFORT", "xhigh", "agent_effort"),
     ],
 )
-def test_settings_rejects_pipeline_values_below_lower_bound(
+def test_settings_rejects_out_of_range_values(
     clean_settings_env: pytest.MonkeyPatch, env_name: str, raw: str, field: str
 ) -> None:
     clean_settings_env.setenv(env_name, raw)
@@ -370,3 +376,49 @@ def test_disable_dotenv_blocks_dotenv_values_for_settings_and_create_app(
     assert len(captured) == 1
     assert captured[0].demo_date is None
     assert captured[0].var_dir == DEFAULT_VAR_DIR
+
+
+def test_settings_agent_defaults(clean_settings_env: pytest.MonkeyPatch) -> None:
+    settings = Settings(_env_file=None)
+
+    assert settings.agent == "fake"
+    assert settings.agent_model == "claude-opus-5-5"
+    assert settings.agent_effort == "medium"
+    assert settings.agent_max_tokens == 8000
+    assert settings.agent_turn_timeout_s == pytest.approx(120.0)
+    assert settings.fake_agent_token_delay_s == pytest.approx(0.02)
+
+
+def test_settings_reads_agent_overrides(clean_settings_env: pytest.MonkeyPatch) -> None:
+    clean_settings_env.setenv("AGENT", "real")
+    clean_settings_env.setenv("AGENT_MODEL", "claude-test-model")
+    clean_settings_env.setenv("AGENT_EFFORT", "high")
+    clean_settings_env.setenv("AGENT_MAX_TOKENS", "1")
+    clean_settings_env.setenv("AGENT_TURN_TIMEOUT_S", "0.5")
+    clean_settings_env.setenv("FAKE_AGENT_TOKEN_DELAY_S", "0")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.agent == "real"
+    assert settings.agent_model == "claude-test-model"
+    assert settings.agent_effort == "high"
+    assert settings.agent_max_tokens == 1
+    assert settings.agent_turn_timeout_s == pytest.approx(0.5)
+    assert settings.fake_agent_token_delay_s == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high"])
+def test_settings_accepts_each_agent_effort(
+    clean_settings_env: pytest.MonkeyPatch, effort: str
+) -> None:
+    clean_settings_env.setenv("AGENT_EFFORT", effort)
+
+    assert Settings(_env_file=None).agent_effort == effort
+
+
+def test_collection_env_pins_fake_agent_without_token_delay() -> None:
+    assert os.environ["AGENT"] == "fake"
+    assert os.environ["FAKE_AGENT_TOKEN_DELAY_S"] == "0"
+    settings = Settings()
+    assert settings.agent == "fake"
+    assert settings.fake_agent_token_delay_s == pytest.approx(0.0)

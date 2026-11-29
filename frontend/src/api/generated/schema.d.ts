@@ -258,6 +258,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/patients/{patient_id}/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Threads
+         * @description 그 환자의 스레드, `created_at` 내림차순(같으면 ID 내림차순). 없는 환자 → 404.
+         */
+        get: operations["get_threads_api_patients__patient_id__threads_get"];
+        put?: never;
+        /**
+         * Post Thread
+         * @description 그 환자의 새 스레드를 제목 없이 만든다(본문 없음). 없는 환자 → 404.
+         */
+        post: operations["post_thread_api_patients__patient_id__threads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos": {
         parameters: {
             query?: never;
@@ -347,6 +371,36 @@ export interface paths {
          *     카드에 없는 `item_id` 422.
          */
         post: operations["confirm_api_recommendations__recommendation_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/threads/{thread_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Thread Messages
+         * @description 스레드의 지난 질문·답변과 실행 중 여부. 없는 스레드 → 404.
+         *
+         *     `running`은 체크포인트를 읽기 전에 본다. 턴은 체크포인트를 쓴 뒤 예약을 풀므로
+         *     `running=false`면 끝난 턴의 메시지가 모두 응답에 있다. 체크포인터가 열려 있지 않으면
+         *     (lifespan 밖) `RuntimeError`로 500이다.
+         */
+        get: operations["get_thread_messages_api_threads__thread_id__messages_get"];
+        put?: never;
+        /**
+         * Post Thread Message
+         * @description 질문을 보내 턴을 시작하고 이벤트를 SSE로 보낸다.
+         *
+         *     없는 스레드 → 404, 실행 중 → 409(`thread_busy`), 종료 중 → 503, 본문 위반 → 422.
+         */
+        post: operations["post_thread_message_api_threads__thread_id__messages_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -637,6 +691,27 @@ export interface components {
          * @enum {string}
          */
         MealType: "breakfast" | "lunch" | "dinner";
+        /**
+         * MessageCreate
+         * @description 대화 질문 본문. `text`는 앞뒤 공백을 뗀 뒤 1~2,000자다(대화 스펙 3.3).
+         */
+        MessageCreate: {
+            /** Text */
+            text: string;
+        };
+        /**
+         * MessageOut
+         * @description 화면에 보이는 메시지 하나: 질문(`user`) 또는 본문 있는 답변(`assistant`).
+         */
+        MessageOut: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Text */
+            text: string;
+        };
         /**
          * MetaOut
          * @description 시연 메타 정보. `demo_date`는 DB의 `seed_meta.demo_date`다.
@@ -951,6 +1026,34 @@ export interface components {
          * @enum {string}
          */
         TargetSource: "team_set" | "espen_weight" | "kdri";
+        /**
+         * ThreadMessagesOut
+         * @description 스레드의 지난 메시지. `running`은 이 스레드에 실행 중인 턴이 있는가다.
+         */
+        ThreadMessagesOut: {
+            /** Messages */
+            messages: components["schemas"]["MessageOut"][];
+            /** Patient Id */
+            patient_id: string;
+            /** Running */
+            running: boolean;
+            /** Thread Id */
+            thread_id: string;
+        };
+        /**
+         * ThreadOut
+         * @description 대화 스레드 한 건. `created_at`은 저장 문자열 그대로, `title`은 첫 질문 전 null이다.
+         */
+        ThreadOut: {
+            /** Created At */
+            created_at: string;
+            /** Patient Id */
+            patient_id: string;
+            /** Thread Id */
+            thread_id: string;
+            /** Title */
+            title: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -1371,6 +1474,68 @@ export interface operations {
             };
         };
     };
+    get_threads_api_patients__patient_id__threads_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                patient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_thread_api_patients__patient_id__threads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                patient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_photos_api_photos_get: {
         parameters: {
             query: {
@@ -1524,6 +1689,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PrescriptionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_thread_messages_api_threads__thread_id__messages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadMessagesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_thread_message_api_threads__thread_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageCreate"];
+            };
+        };
+        responses: {
+            /** @description 턴 이벤트 스트림(token·tool_start·tool_end·card_updated·done·error) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
                 };
             };
             /** @description Validation Error */

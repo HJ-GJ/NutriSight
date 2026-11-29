@@ -1,4 +1,4 @@
-"""설정 이름으로 다섯 계약의 구현을 만드는 등록부.
+"""설정 이름으로 다섯 계약의 구현과 대화 에이전트의 채팅 모델을 만드는 등록부.
 
 계약마다 `이름 → 생성 함수(Settings)` 등록부가 있고, `Settings`의 해당 값으로 구현을 고른다.
 `PATIENT_DATA_PORTS`만 생성 함수가 `(Settings, AppRuntime)`을 받는다. `create_app`이 만든 런타임
@@ -20,7 +20,9 @@
 
 외부 SDK·파일 읽기가 없는 순수 모듈(Fake 구현, 기본 판단 알고리즘인 규칙 기반 `rule`)은 1번의
 예외로 모듈 상단에서 import한다. 기본 환자 데이터 포트 `sqlite`는 1번 규칙대로 함수 안에서
-import한다.
+import한다. 채팅 모델의 두 생성 함수도 함수 안에서 import한다. `real`의
+langchain_anthropic·Anthropic SDK를 기본 경로에서 빼려고서다. 기본 `fake`도 `FakeChatModel`을
+만들 때 langchain_core는 불러온다.
 
 | 등록부 | 설정(환경 변수) | `app.state` 속성 |
 | --- | --- | --- |
@@ -29,6 +31,7 @@ import한다.
 | `GUIDELINE_SEARCHES` | `GUIDELINE_SEARCH` | `guideline_search` |
 | `PATIENT_DATA_PORTS` | `PATIENT_DATA` | `patient_data` |
 | `RECOMMENDATION_GENERATORS` | `RECOMMENDER` | `recommendation_generator` |
+| `AGENT_MODELS` | `AGENT` | 없음 (`Components.agent_model`, 대화 의존성이 쓴다) |
 
 테스트는 `monkeypatch.setitem(wiring.<등록부>, "alt", factory)`로 등록해 자동 복원한다.
 """
@@ -38,8 +41,10 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from dotenv import dotenv_values
+from pydantic import SecretStr
 
 from app.config import BACKEND_ENV_FILE, ConfigError, Settings, storage_paths
 from app.intake.fake import FakeEstimator, FakeScenario
@@ -54,6 +59,28 @@ from app.recommender.guideline_types import GuidelineSearch
 from app.services.fake_patient_data import FakePatientData
 from app.services.ports import PatientDataPort
 from app.services.runtime import AppRuntime
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
+
+# 키를 보낼 Anthropic API 호스트. Anthropic 클라이언트를 만드는 생성 함수(`_build_claude`,
+# `_build_real_agent_model`)마다 명시한다. 지정하지 않으면 SDK·langchain-anthropic이
+# `ANTHROPIC_BASE_URL`·`ANTHROPIC_API_URL`(langchain-anthropic은 `LANGSMITH_GATEWAY`도) 환경 변수를
+# 따라 키를 그 호스트로 보낸다.
+ANTHROPIC_BASE_URL = "https://api.anthropic.com"
+
+
+def _require_anthropic_key(settings: Settings, setting_label: str) -> str:
+    """앞뒤 공백을 지운 `ANTHROPIC_API_KEY`를 돌려준다.
+
+    없거나 공백뿐이면 `ConfigError("<setting_label> requires ANTHROPIC_API_KEY")`를 던진다.
+    메시지에 키 값은 넣지 않는다.
+    """
+    key = settings.anthropic_api_key
+    stripped = "" if key is None else key.get_secret_value().strip()
+    if not stripped:
+        raise ConfigError(f"{setting_label} requires ANTHROPIC_API_KEY")
+    return stripped
 
 
 def _build_fake_estimator(settings: Settings) -> IntakeEstimator:
@@ -73,9 +100,7 @@ def _build_fake_estimator(settings: Settings) -> IntakeEstimator:
 
 
 def _build_claude(settings: Settings) -> IntakeEstimator:
-    key = settings.anthropic_api_key
-    if key is None or not key.get_secret_value().strip():
-        raise ConfigError("INTAKE_ADAPTER=claude requires ANTHROPIC_API_KEY")
+    api_key = _require_anthropic_key(settings, "INTAKE_ADAPTER=claude")
 
     from anthropic import AsyncAnthropic
 
@@ -83,8 +108,8 @@ def _build_claude(settings: Settings) -> IntakeEstimator:
 
     image_root = storage_paths(settings).photos_dir.resolve()
     client = AsyncAnthropic(
-        api_key=key.get_secret_value().strip(),
-        base_url="https://api.anthropic.com",
+        api_key=api_key,
+        base_url=ANTHROPIC_BASE_URL,
         timeout=60.0,
         max_retries=0,
     )
@@ -239,15 +264,60 @@ RECOMMENDATION_GENERATORS: dict[str, Callable[[Settings], RecommendationGenerato
 }
 
 
+def _build_fake_agent_model(settings: Settings) -> BaseChatModel:
+    """`FAKE_AGENT_TOKEN_DELAY_S` 간격으로 답변 조각을 내는 가짜 채팅 모델을 만든다."""
+    from app.recommender.agent.fake_model import FakeChatModel
+
+    return FakeChatModel(token_delay_s=settings.fake_agent_token_delay_s)
+
+
+def _build_real_agent_model(settings: Settings) -> BaseChatModel:
+    """`AGENT_MODEL`의 `ChatAnthropic`을 만든다. 키가 없거나 비면 `ConfigError`.
+
+    `thinking`은 직접 지정하지 않으며 라이브러리가 adaptive thinking을 넣는다. 끄거나 예산을 주면
+    API가 400을 낸다. effort는 `output_config.effort`로 실린다.
+
+    `base_url`은 `ANTHROPIC_BASE_URL`로 고정한다(이유는 상수 주석).
+
+    `timeout`에 넣은 값(`AGENT_TURN_TIMEOUT_S`)은 httpx의 connect·read·write·pool 각각의 상한이다.
+    스트리밍에서는 조각 사이 무응답 상한이며 요청 전체 상한이 아니다. 실제 상한은 대화 한 턴의
+    시간 제한이다. 생성만으로는 네트워크를 쓰지 않는다.
+    """
+    api_key = _require_anthropic_key(settings, "AGENT=real")
+
+    from langchain_anthropic import ChatAnthropic
+
+    # pyright는 pydantic 필드의 별칭 이름만 인자로 본다. 별칭과 필드는 다음과 같다:
+    # `model_name`→`model`, `max_tokens_to_sample`→`max_tokens`, `effort`→`reasoning_effort`,
+    # `timeout`→`default_request_timeout`, `stop`→`stop_sequences`, `base_url`→`anthropic_api_url`.
+    return ChatAnthropic(
+        model_name=settings.agent_model,
+        api_key=SecretStr(api_key),
+        max_tokens_to_sample=settings.agent_max_tokens,
+        effort=settings.agent_effort,
+        timeout=settings.agent_turn_timeout_s,
+        max_retries=1,
+        stop=None,
+        base_url=ANTHROPIC_BASE_URL,
+    )
+
+
+AGENT_MODELS: dict[str, Callable[[Settings], BaseChatModel]] = {
+    "fake": _build_fake_agent_model,
+    "real": _build_real_agent_model,
+}
+
+
 @dataclass(frozen=True)
 class Components:
-    """앱 시작 시 만든 다섯 계약의 구현."""
+    """앱 시작 시 만든 다섯 계약의 구현과 대화 에이전트의 채팅 모델."""
 
     intake_estimator: IntakeEstimator
     nutrition_engine: NutritionEngine
     guideline_search: GuidelineSearch
     patient_data: PatientDataPort
     recommendation_generator: RecommendationGenerator
+    agent_model: BaseChatModel
 
 
 def _lookup[F](registry: Mapping[str, F], setting_name: str, settings: Settings) -> F:
@@ -275,7 +345,7 @@ def build_nutrition_engine(settings: Settings) -> NutritionEngine:
 
 
 def build_components(settings: Settings, runtime: AppRuntime) -> Components:
-    """설정값으로 다섯 구현을 만든다. 등록되지 않은 이름이면 `ConfigError`를 던진다.
+    """설정값으로 다섯 구현과 채팅 모델을 만든다. 등록되지 않은 이름이면 `ConfigError`를 던진다.
 
     환자 데이터 포트에는 `runtime`을 넘긴다. 구현을 만들 때 DB 파일을 열지 않는다.
     """
@@ -286,4 +356,5 @@ def build_components(settings: Settings, runtime: AppRuntime) -> Components:
         guideline_search=_build(GUIDELINE_SEARCHES, "guideline_search", settings),
         patient_data=port_factory(settings, runtime),
         recommendation_generator=_build(RECOMMENDATION_GENERATORS, "recommender", settings),
+        agent_model=_build(AGENT_MODELS, "agent", settings),
     )

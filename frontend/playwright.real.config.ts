@@ -60,6 +60,8 @@ export default defineConfig({
         GUIDELINE_SEARCH: "fake",
         PATIENT_DATA: "sqlite",
         RECOMMENDER: "fake",
+        // 대화 에이전트도 가짜 채팅 모델로 고정해 API 키 없이 실제 백엔드를 띄운다
+        AGENT: "fake",
       },
       // 저장소 `var/`를 쓰는 개발 서버를 재사용하지 않는다. 포트가 이미 쓰이면 실행이 바로 실패한다
       reuseExistingServer: false,

@@ -724,6 +724,46 @@
         "title": "MealType",
         "type": "string"
       },
+      "MessageCreate": {
+        "additionalProperties": false,
+        "description": "대화 질문 본문. `text`는 앞뒤 공백을 뗀 뒤 1~2,000자다(대화 스펙 3.3).",
+        "properties": {
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "MessageCreate",
+        "type": "object"
+      },
+      "MessageOut": {
+        "description": "화면에 보이는 메시지 하나: 질문(`user`) 또는 본문 있는 답변(`assistant`).",
+        "properties": {
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "text"
+        ],
+        "title": "MessageOut",
+        "type": "object"
+      },
       "MetaOut": {
         "description": "시연 메타 정보. `demo_date`는 DB의 `seed_meta.demo_date`다.",
         "properties": {
@@ -1516,6 +1556,74 @@
         "title": "TargetSource",
         "type": "string"
       },
+      "ThreadMessagesOut": {
+        "description": "스레드의 지난 메시지. `running`은 이 스레드에 실행 중인 턴이 있는가다.",
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/MessageOut"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "patient_id": {
+            "title": "Patient Id",
+            "type": "string"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "patient_id",
+          "running",
+          "messages"
+        ],
+        "title": "ThreadMessagesOut",
+        "type": "object"
+      },
+      "ThreadOut": {
+        "description": "대화 스레드 한 건. `created_at`은 저장 문자열 그대로, `title`은 첫 질문 전 null이다.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "patient_id": {
+            "title": "Patient Id",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "thread_id",
+          "patient_id",
+          "created_at",
+          "title"
+        ],
+        "title": "ThreadOut",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -2163,6 +2271,94 @@
         ]
       }
     },
+    "/api/patients/{patient_id}/threads": {
+      "get": {
+        "description": "그 환자의 스레드, `created_at` 내림차순(같으면 ID 내림차순). 없는 환자 → 404.",
+        "operationId": "get_threads_api_patients__patient_id__threads_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "title": "Patient Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ThreadOut"
+                  },
+                  "title": "Response Get Threads Api Patients  Patient Id  Threads Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Threads",
+        "tags": [
+          "threads"
+        ]
+      },
+      "post": {
+        "description": "그 환자의 새 스레드를 제목 없이 만든다(본문 없음). 없는 환자 → 404.",
+        "operationId": "post_thread_api_patients__patient_id__threads_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "title": "Patient Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Thread",
+        "tags": [
+          "threads"
+        ]
+      }
+    },
     "/api/photos": {
       "get": {
         "description": "그 끼니의 현재 식후 사진, `patient_id` 순. 계획 없음 → 404, 쿼리 누락·형식 오류 → 422.",
@@ -2406,6 +2602,100 @@
         "summary": "Confirm",
         "tags": [
           "recommendations"
+        ]
+      }
+    },
+    "/api/threads/{thread_id}/messages": {
+      "get": {
+        "description": "스레드의 지난 질문·답변과 실행 중 여부. 없는 스레드 → 404.\n\n`running`은 체크포인트를 읽기 전에 본다. 턴은 체크포인트를 쓴 뒤 예약을 풀므로\n`running=false`면 끝난 턴의 메시지가 모두 응답에 있다. 체크포인터가 열려 있지 않으면\n(lifespan 밖) `RuntimeError`로 500이다.",
+        "operationId": "get_thread_messages_api_threads__thread_id__messages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadMessagesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Thread Messages",
+        "tags": [
+          "threads"
+        ]
+      },
+      "post": {
+        "description": "질문을 보내 턴을 시작하고 이벤트를 SSE로 보낸다.\n\n없는 스레드 → 404, 실행 중 → 409(`thread_busy`), 종료 중 → 503, 본문 위반 → 422.",
+        "operationId": "post_thread_message_api_threads__thread_id__messages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "턴 이벤트 스트림(token·tool_start·tool_end·card_updated·done·error)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Thread Message",
+        "tags": [
+          "threads"
         ]
       }
     }

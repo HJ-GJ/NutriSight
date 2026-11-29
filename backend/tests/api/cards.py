@@ -51,18 +51,30 @@ def add_card_via_app(
     items: tuple[RecommendationItem, ...] = CARD_ITEMS,
 ) -> None:
     """앱의 쓰기 실행기로 NS05 카드를 넣는다. 이벤트는 발행하지 않는다."""
+    insert = card_insert(recommendation_id=recommendation_id, status=status, items=items)
+    client.app.state.runtime.writer.run_sync(insert)
+
+
+def card_insert(
+    *,
+    recommendation_id: str = CARD_ID,
+    status: str = "active",
+    items: tuple[RecommendationItem, ...] = CARD_ITEMS,
+    patient_id: str = PATIENT,
+) -> Callable[[sqlite3.Connection], WriteResult[None]]:
+    """`patient_id`(기본 NS05) 카드를 넣는 쓰기 함수(이벤트 없음). 동기·비동기 쓰기 경로가 쓴다."""
 
     def insert(conn: sqlite3.Connection) -> WriteResult[None]:
         insert_recommendation(
             conn,
             recommendation_id=recommendation_id,
-            patient_id=PATIENT,
+            patient_id=patient_id,
             items=items_to_json(items),
             status=status,
         )
         return WriteResult(None, ())
 
-    client.app.state.runtime.writer.run_sync(insert)
+    return insert
 
 
 def app_db(settings: Settings) -> Path:

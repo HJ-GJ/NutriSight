@@ -296,19 +296,24 @@ class IntakeEstimator(Protocol):
 
 | 항목 | 제안 |
 | --- | --- |
-| 실행 | `langchain.agents.create_agent` + Claude. 추천 카드 생성과 대화가 같은 에이전트·같은 도구를 쓴다. |
-| 추천 카드 | 같은 에이전트를 구조화 출력(카드 스키마)으로 한 번 실행해 저장한다. 구조화 출력 방식은 오전 검증 결과로 정한다 ([설계 전 검토](pilot-design-review.md) 4-2절의 기술 위험). |
-| 대화 기록 | 체크포인터(`SqliteSaver` 계열)를 `checkpoints.db`에 둔다. `thread_id`는 스레드 ID이고, 스레드는 한 환자에게만 속한다. |
+| 실행 | `langchain.agents.create_agent` + Claude. 대화 그래프(`build_chat_agent`)와 카드 구조화 출력 그래프(`build_card_agent`)가 같은 도구 정의를 쓴다. 채팅 모델은 `AGENT` 설정으로 고르고(`fake`: LLM 없는 가짜 채팅 모델, `real`: `ChatAnthropic`), 그래프·도구·체크포인터·SSE는 둘이 같다. |
+| 추천 카드 | 카드 그래프를 `ProviderStrategy`(`output_config.format`)로 구조화 출력해 한 번 실행하는 것을 제안한다. 5.5 계열 모델은 `tool_choice` `any`/`tool`을 400으로 거부하는데 `ToolStrategy`는 `any`를 보내기 때문이다. 카드 그래프는 읽기 도구(요약·검색)만 갖고 체크포인터가 없으며 앱에는 등록하지 않았다(확인 스크립트와 테스트만 쓴다). 실제 카드 생성기 전환은 후속이다. |
+| 대화 기록 | 체크포인터(`AsyncSqliteSaver`)를 `checkpoints.db`에 둔다. `thread_id`는 스레드 ID이고, 스레드는 한 환자에게만 속한다. 메시지는 `app.db`에 따로 두지 않는다. |
 | 환자 범위 고정 | 도구는 요청마다 **선택한 환자 ID를 미리 묶어서** 만든다. 모델이 환자 ID를 인자로 고를 수 없으므로 다른 환자의 기록을 조회할 수 없다. 접근 제어가 아니라 맥락이 섞이지 않게 하는 장치다. |
+| 접두부 고정 | `system` 프롬프트와 도구 정의는 환자·날짜·카드에 따라 달라지지 않는 상수다. 바뀌는 값(현재 카드 등)은 도구 결과로 준다. Opus 5.5의 thinking 블록이 앞의 `system`·`tools`·메시지에 묶이므로, 같은 스레드의 요청은 앞 요청의 메시지를 접두부로 유지한다. 코드·설정·의존성이 바뀌면 기존 스레드는 보장하지 않는다 ([접두부 보장 범위와 리셋 절차](specs/agent-chat.md)). |
+| 중단 복구 | 시간 초과·예외·앱 종료로 도구 결과 없는 호출이 체크포인트에 남으면, 다음 질문 전에 "중단되어 결과가 없습니다" 오류 결과를 덧붙여 메시지 순서를 유효하게 만든다. 기존 메시지는 고치지 않는다. |
+| 단계 상한 | 한 턴의 모델·도구 단계 합계는 20(`recursion_limit`). 넘으면 `error`(`tool_limit`). |
 | 확정 | 에이전트에는 처방 확정 도구를 주지 않는다. 초안 작성까지만 한다. |
 
-**도구 (후보)**
+**도구**
 
 | 도구 | 하는 일 |
 | --- | --- |
-| `get_intake_summary(days)` | 묶인 환자의 최근 섭취 추이, 경고 수준, 자주 남긴 메뉴 |
-| `search_guidelines(query)` | 가이드라인 근거 구절 검색 → 문서 ID, 절, 본문, 출처 링크 |
-| `draft_prescription(items)` | 묶인 환자의 추천 카드를 고친다. `recommendation.updated` 이벤트를 발행한다. |
+| `get_intake_summary(days)` | 묶인 환자의 최근 `days`(1~14)일 섭취 추이, 경고 수준, 자주 남긴 메뉴와 현재 추천 카드 |
+| `search_guidelines(query)` | 가이드라인 근거 구절 검색(질의 1~200자, 최대 3건) → 문서 ID, 절, 본문 앞 800자, 출처 링크 |
+| `draft_prescription(items)` | 묶인 환자의 `active` 추천 카드를 고친다(`items`는 카드의 새 항목 전체, 1~100개). `recommendation.updated` 이벤트를 발행한다. |
+
+`draft_prescription`은 같은 턴에서 `get_intake_summary`가 마지막으로 본 카드의 ID와 수정 시각을 서버가 기억해 쓰며, 모델이 시각을 인자로 옮기지 않는다. 카드를 읽기 전이거나 같은 응답에서 조회와 함께 불렀으면 거절한다. 저장은 PATCH와 같은 낙관적 잠금(`expected_updated_at`)을 쓰는 `edit_by_chat` 경로이고, 의사가 추가한 항목은 대화로 지울 수 없다. 카드가 없으면 새로 만들지 않는다. 실패 사유는 `card_not_read`·`no_editable_card`·`too_many_items`·`card_changed`·`doctor_item_removed`·`invalid_items`·`internal_error`이며 도구 결과로 모델에 돌려준다.
 
 **가이드라인 검색**: 문서가 4건(약 90쪽)뿐이라 처음에는 절 단위로 나눈 본문을 BM25로 검색한다. 한국어 문서 검색 품질이 부족하면 다국어 임베딩으로 바꾼다. 인터페이스(`search_guidelines`)는 그대로 둔다.
 
@@ -345,16 +350,22 @@ data: {"photo_id": "p_81", "kind": "post", "patient_id": "NS07", "meal_plan_id":
 
 ### 8-2. 대화 스트림
 
-`POST /api/threads/{thread_id}/messages` — 응답이 `text/event-stream`이다. 에이전트의 스트림 출력을 아래 이벤트로 바꿔 보낸다.
+`POST /api/threads/{thread_id}/messages` 본문 `{"text": "..."}` — 응답이 `text/event-stream`이다(15초 주석 `: ping`, 이벤트 `id` 없음). 에이전트의 스트림 출력을 아래 이벤트로 바꿔 보낸다. `thinking` 조각은 보내지 않는다.
 
-| 이벤트 | 내용 |
+| 이벤트 | 데이터 |
 | --- | --- |
-| `token` | 답변 텍스트 조각 |
-| `tool_start` | 도구 이름 (화면에 "섭취 요약 조회" 같은 표시) |
-| `tool_end` | 도구 이름, 결과 요약 |
-| `card_updated` | 이 대화로 추천 카드가 고쳐짐 (카드 ID) |
-| `done` | 답변 끝 |
-| `error` | 실패 사유 (화면 표시용 문장) |
+| `token` | `{"text"}` 답변 텍스트 조각 |
+| `tool_start` | `{"tool", "call_id"}` (화면에 "섭취 요약 조회" 같은 표시) |
+| `tool_end` | `{"tool", "call_id", "ok", "summary"}` 도구 이름, 성공 여부, 고정 문장의 결과 요약 |
+| `card_updated` | `{"recommendation_id"}` 이 대화로 추천 카드가 고쳐짐 |
+| `done` | `{"thread_id"}` 답변 끝 |
+| `error` | `{"code", "message"}` 실패 코드와 화면 표시용 고정 문장 |
+
+- **순서**: `tool_end`는 같은 `call_id`의 `tool_start` 뒤에 온다. `card_updated`는 카드 저장이 커밋된 `draft_prescription`의 `tool_end` 바로 뒤에만 나간다. 연결이 유지된 채 끝난 턴은 `done` 또는 `error` 하나로 끝나며, `error` 뒤에 `done`은 없다.
+- **`token` 덩어리**: 도구를 부르기 전의 text도 `token`이다. `tool_start`가 답변 덩어리의 경계이고, 덩어리 하나가 대화 기록의 답변 하나다. 화면은 `tool_start` 뒤에 오는 `token`을 새 말풍선으로 그린다.
+- **`error.code`**: `timeout`(턴 시간 제한, 기본 120초), `model_error`(모델 호출 예외), `tool_limit`(단계 상한), `internal_error`(그 밖). `message`는 코드별 고정 문장이고 예외 문자열·요청 본문을 넣지 않는다. 서버 로그에는 예외 종류와 스레드 ID만 남긴다.
+- **종료 이벤트 없이 끝나는 스트림**: 앱 종료나 이벤트 큐 넘침(느린 소비자)으로 분리된 연결은 `done`·`error` 없이 본문이 끝난다. 화면은 이를 "연결 끊김"으로 보고 `GET /api/threads/{id}/messages`를 다시 읽는다. 응답의 `running`이 `true`면 서버에서 실행이 계속되고 있다. 실행과 기록은 연결과 무관하게 끝까지 돈다.
+- 같은 스레드에는 실행이 하나만 있다. 실행 중에 질문을 보내면 `409`다.
 
 ## 9. HTTP API (초안)
 
@@ -377,9 +388,9 @@ data: {"photo_id": "p_81", "kind": "post", "patient_id": "NS07", "meal_plan_id":
 | `POST /api/patients/{id}/recommendation/regenerate` | ③ | 추천 "다시 만들기": 최신 데이터로 새 카드를 만들고 이전 카드는 `superseded` |
 | `POST /api/patients/{id}/prescriptions` | ③ | 추천 없이 의사가 처방을 직접 작성해 확정 |
 | `GET /api/patients/{id}/prescriptions` | ③ | 처방 이력 |
-| `GET /api/patients/{id}/threads` · `POST` | ③ | 환자의 스레드 목록 · 새 대화 |
-| `GET /api/threads/{id}/messages` | ③ | 스레드의 지난 메시지 |
-| `POST /api/threads/{id}/messages` | ③ | 질문 → 대화 스트림 (SSE) |
+| `GET /api/patients/{id}/threads` · `POST` | ③ | 환자의 스레드 목록(`created_at` 내림차순) → `200` · 새 대화(본문 없음, 제목 없음) → `201`. 없는 환자는 `404` |
+| `GET /api/threads/{id}/messages` | ③ | 스레드의 지난 메시지(질문과 본문 있는 답변만)와 실행 중 여부 `running`. 없는 스레드는 `404` |
+| `POST /api/threads/{id}/messages` | ③ | 질문 → 대화 스트림 (SSE). 본문 위반(앞뒤 공백을 뗀 뒤 1~2,000자가 아니거나 모르는 필드)은 `422`, 없는 스레드는 `404`, 그 스레드에 실행 중인 질문이 있으면 `409`(`detail = "thread_busy"`), 앱 종료 중이면 `503`(`detail = "shutting_down"`, 이 라우트에서만). 이 확인은 스트림을 열기 전에 끝나 HTTP 상태로 알리고, 스트림이 열린 뒤의 실패는 `error` 이벤트다 (제안) |
 | `GET /api/events` | ①~④ | 시스템 이벤트 스트림 (SSE) |
 
 리셋은 HTTP API로 두지 않는다(제안). 시드 상태로 되돌릴 때는 앱을 끈 상태에서 `uv run python -m scripts.seed`로 리셋한 뒤 앱을 다시 시작한다. 앱이 실행 중이면 리셋 명령은 `var/app.lock` 때문에 실행을 거절한다.
@@ -409,12 +420,17 @@ backend/
     jobs/              분석 작업 실행기 (대기열, 세마포어, 상태 전이)
     intake/            IntakeEstimator 인터페이스, VLM 어댑터들, 응답 검증
     nutrition/         목표량, 섭취량 환산, 일별 집계, 경고 규칙
-    recommender/       에이전트, 도구, 카드 스키마, 가이드라인 검색
-    storage/           SQLite 접근, 사진 저장
+    recommender/       가이드라인 검색, 카드 생성기
+      agent/           대화 에이전트: graph(그래프·프롬프트), tools(도구), card_schema,
+                       history(복구·화면용 메시지), stream(이벤트 변환), events, fake_model,
+                       memory_cards
+    services/          chat(대화 턴 실행·예약·이벤트 채널), threads(스레드 서비스) 외
+    storage/           SQLite 접근(threads 포함), 사진 저장
   tests/
   scripts/
     seed.py            모의 데이터 넣기
     eval_intake.py     기대 결과를 정한 모의 식판 사진으로 어댑터 비교
+    check_agent_risks.py  실제 모델로 구조화 출력·thinking 왕복 확인 (수동, API 키 필요)
 frontend/              React (Vite). 빌드 결과를 FastAPI가 제공
 data/seed/
 var/                   실행 중 생기는 파일 (git 제외)
@@ -431,12 +447,15 @@ var/                   실행 중 생기는 파일 (git 제외)
 | 영양 계산·경고 평가 중 오류 | 사진 `failed`, `error`에 단계 이름을 붙인다 (예: `nutrition: ...`). |
 | 기준 사진 없음 | `waiting_baseline`. 기준 사진이 올라오면 자동으로 분석한다. |
 | 추천 생성 실패 | 사진은 `done`으로 끝내고 `recommendations.status = failed`로 기록한다. 경고는 그대로 표시하고 카드 자리에 "추천 생성 실패 · 다시 만들기"를 둔다. |
-| 대화 중 실패 | 대화 스트림에 `error` 이벤트를 보내고, 스레드는 이어서 쓸 수 있게 둔다. |
-| 서버 재시작 | 미완료 분석을 대기열에 다시 넣는다. 대화는 체크포인터에서 이어진다. |
+| 대화 중 실패 | 대화 스트림에 코드(`timeout`·`model_error`·`tool_limit`·`internal_error`)별 고정 문장의 `error` 이벤트를 하나 보내고, 스레드는 이어서 쓸 수 있게 둔다. 실패한 턴은 예약을 풀기 전에 짝 없는 도구 호출을 5초 안에 한 번 복구해 보고, 실패하면 로그만 남긴다(다음 질문이 다시 복구한다). |
+| 대화 도구 실패 | 예상한 실패(카드 없음, 카드가 그사이 바뀜, 의사 항목 삭제 시도 등)는 `ok = false` 결과로 모델에 돌려주고 카드·이벤트는 바꾸지 않는다. 그 밖의 예외는 도구 경계에서 잡아 `internal_error` 결과로 돌려준다. |
+| 대화 연결 끊김·느린 소비자 | 클라이언트가 끊기거나 이벤트 큐(1,000개)가 넘쳐도 실행은 끝까지 돌아 답이 기록에 남는다. 화면은 종료 이벤트 없이 끝난 스트림을 끊김으로 보고 메시지를 다시 읽는다. |
+| 대화 동시 질문 | 같은 스레드에 실행 중인 질문이 있으면 새 질문은 `409 thread_busy`다. |
+| 서버 재시작 | 미완료 분석을 대기열에 다시 넣는다. 대화는 체크포인터에서 이어진다. 끊긴 턴의 짝 없는 도구 호출은 다음 질문 전에 복구가 메운다. |
 
 ## 13. 열린 문제
 
 1. **VLM 선정** — 칸별 기대 섭취 비율을 정해 둔 모의 식판 사진으로 어댑터를 비교해 정한다(저울 실측은 하지 않는다). 반복 호출로 결과를 안정화할지도 함께 정한다.
-2. **추천 카드 구조화 출력** — `create_agent` + Claude에서 어떤 방식이 동작하는지 오전에 확인한다.
+2. **추천 카드 구조화 출력** — `ProviderStrategy`를 제안한다. 모의 전송 테스트로 요청 모양(`tool_choice` 없음, `output_config.format` 있음)은 고정했고, 실제 모델이 카드를 내는지는 확인 스크립트(`uv run python -m scripts.check_agent_risks`)의 R1로 본다. 키를 가진 사람의 실행 결과가 아직 없다. 상세는 [환자별 에이전트 대화](specs/agent-chat.md).
 3. **가이드라인 검색 품질** — BM25로 한국어·영어 혼합 문서에서 근거를 잘 찾는지 확인하고, 부족하면 임베딩으로 바꾼다.
 4. **사진 단위 품질 문제 저장** — 사진 전체가 판단 불가일 때의 `image_issues`를 화면 ④에 보여 줄 칸이 데이터 모델에 없다. `photos`에 `quality_issues`를 더할지 데이터 모델에서 정한다.

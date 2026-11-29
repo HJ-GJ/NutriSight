@@ -1,7 +1,8 @@
 """FastAPI 앱 진입점. `fastapi dev`는 이 모듈의 `app`을 찾는다.
 
 모듈 수준 `app = create_app()`은 import만으로 잠금을 잡거나 파일을 만들지 않는다. 시연일 검사,
-앱 잠금, 자동 시드, 시계 고정, 종료 정책은 lifespan에서만 일어난다(스펙 3.2·3.8).
+앱 잠금, 자동 시드, 대화 체크포인터 열기, 시계 고정, 종료 정책은 lifespan에서만 일어난다
+(스펙 3.2·3.8, 대화 스펙 3.6 "체크포인터 수명").
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import FileResponse, Response
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.events import router as events_router
@@ -24,11 +26,13 @@ from app.api.meals import router as meals_router
 from app.api.patients import router as patients_router
 from app.api.photos import router as photos_router
 from app.api.recommendations import router as recommendations_router
+from app.api.threads import router as threads_router
 from app.api.write_flows import new_normalize_slots
 from app.config import Settings, StoragePaths, resolve_demo_date, storage_paths
 from app.jobs.pipeline import PipelineDeps
 from app.jobs.recovery import recover_pending_rises
 from app.jobs.runner import IntakeJobRunner
+from app.services.chat import BusyThreads, ChatDeps, CheckpointerSlot
 from app.services.generation import PatientLocks, RecommendationDeps
 from app.services.runtime import AppRuntime
 from app.services.unit_of_work import run_in_db
@@ -53,15 +57,24 @@ def _make_lifespan(
     paths: StoragePaths,
     runner: IntakeJobRunner,
     recommendation_deps: RecommendationDeps,
+    checkpointer: CheckpointerSlot,
 ) -> Lifespan:
-    """시연일 형식 검사 → 앱 잠금 → `ensure_storage` → 버스 루프 묶기 → 시계 고정 → 사진 복구 →
-    추천 누락 복구 → 워커 시작 → 서비스 → 런타임 종료 → 잠금 해제 순서의 lifespan.
+    """시연일 형식 검사 → 앱 잠금 → `ensure_storage` → 체크포인터 열기 → 버스 루프 묶기 → 시계
+    고정 → 사진 복구 → 추천 누락 복구 → 워커 시작 → 서비스 → 런타임 종료 → 체크포인터 닫기 →
+    잠금 해제 순서의 lifespan.
 
     형식 오류(`ConfigError`)는 잠금 파일을 만들기 전에 낸다. 시계는 `seed_meta.demo_date`와 오늘
     날짜의 차이로 고정한다(설정 시연일이 아니라 DB에 적재된 시연일). 잠금을 잡은 뒤에는 시작
     실패든 정상 종료든 런타임을 먼저 닫고(`AppRuntime.aclose`, 스펙 3.2 종료 정책) 잠금을 놓는다.
     런타임 종료가 실패해도 잠금은 놓는다. 그래서 실행 중인 DB 쓰기가 끝나기 전에는 리셋 CLI가
     잠금을 잡지 못한다. 시작 실패 예외는 그대로 전달해 앱 시작을 멈춘다.
+
+    대화 체크포인터(`AsyncSqliteSaver`, `paths.checkpoints_db`)는 `ensure_storage` 뒤에 열고
+    `setup()`한 다음 `checkpointer` 자리에 둔다(리셋이 남긴 체크포인트 정리가 먼저 끝나야 한다).
+    정리 순서는 런타임 종료(실행 중인 대화 턴 태스크 취소·대기) → 자리 비우기·체크포인터 닫기 →
+    잠금 해제다. 체크포인터 전용 안쪽 `AsyncExitStack`을 잠금 해제와 런타임 종료 등록 사이에
+    진입시켜 이 순서를 지킨다(계획 D5). 런타임 종료가 실패해도 체크포인터는 닫히고, 체크포인터
+    열기가 실패해도 런타임은 닫힌다. 둘 다 잠금은 놓는다.
 
     런타임이 이미 닫힌 앱(종료했거나 잠금을 잡은 뒤 시작에 실패한 앱)으로 다시 시작하면 잠금을
     잡기 전에 `RuntimeError`를 낸다(새 앱은 `create_app`으로 만든다). 잠금을 잡기 전 실패(형식
@@ -82,11 +95,19 @@ def _make_lifespan(
         resolve_demo_date(None, settings, today)
         lock = AppLock(paths.app_lock)
         lock.acquire()
-        # 정리는 등록 역순이다: 런타임 종료 → 잠금 해제. 종료가 실패해도 잠금 해제는 실행된다.
+        # 정리는 등록 역순이다: 런타임 종료 → 체크포인터 닫기 → 잠금 해제. 앞 단계가 실패해도
+        # 뒤 단계는 실행된다.
         async with AsyncExitStack() as cleanup:
             cleanup.callback(lock.release)
+            checkpoints = await cleanup.enter_async_context(AsyncExitStack())
             cleanup.push_async_callback(runtime.aclose)
             ensure_storage(settings)
+            saver = await checkpoints.enter_async_context(
+                AsyncSqliteSaver.from_conn_string(str(paths.checkpoints_db))
+            )
+            await saver.setup()
+            checkpoints.callback(checkpointer.clear)
+            checkpointer.set(saver)
             runtime.bus.bind_loop(asyncio.get_running_loop())
             demo_date = run_in_db(paths.app_db, get_demo_date, mode="read")
             runtime.clock.anchor(demo_date, today)
@@ -178,6 +199,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     맨 먼저 앱 런타임(버스·태스크·쓰기 실행기·고정 전 시계)을 만들고, 설정으로 다섯 계약의
     구현을 만들어 `app.state`에 둔다. 포트와 추천 의존성은 같은 런타임을 쓴다(스펙 3.8 등록 경로).
     사진 분석 실행기(`app.state.intake_runner`)도 같은 런타임·추정기·엔진·추천 의존성으로 만든다.
+    대화 의존성(`app.state.chat_deps`)도 같은 런타임·채팅 모델·환자 데이터·근거 검색으로 만들고,
+    체크포인터 자리는 비워 둔 채 lifespan이 채운다.
     런타임·구현·실행기 생성은 파일을 만들지 않는다. 등록되지 않은 구현 이름이면 `ConfigError`를
     던진다. 저장소 준비·시계 고정·복구·워커 시작은 lifespan이 한다. `frontend_dist`에 빌드 결과가
     있으면 정적 제공과 SPA 대체 응답을 등록한다.
@@ -187,9 +210,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     runtime = AppRuntime.create(paths.app_db)
     components = build_components(resolved, runtime)
     recommendation_deps, intake_runner = _build_services(resolved, paths, runtime, components)
+    chat_deps = ChatDeps(
+        runtime=runtime,
+        db_path=paths.app_db,
+        model=components.agent_model,
+        patient_data=components.patient_data,
+        guideline_search=components.guideline_search,
+        busy=BusyThreads(),
+        checkpointer=CheckpointerSlot(),
+        turn_timeout_s=resolved.agent_turn_timeout_s,
+    )
     application = FastAPI(
         title="NutriSight",
-        lifespan=_make_lifespan(resolved, runtime, paths, intake_runner, recommendation_deps),
+        lifespan=_make_lifespan(
+            resolved, runtime, paths, intake_runner, recommendation_deps, chat_deps.checkpointer
+        ),
     )
     application.state.settings = resolved
     application.state.runtime = runtime
@@ -201,6 +236,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.recommendation_generator = components.recommendation_generator
     application.state.recommendation_deps = recommendation_deps
     application.state.intake_runner = intake_runner
+    application.state.chat_deps = chat_deps
     application.state.normalize_slots = new_normalize_slots()
 
     @application.get("/api/health")
@@ -216,6 +252,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(photos_router)
     application.include_router(meal_orders_router)
     application.include_router(events_router)
+    application.include_router(threads_router)
 
     # 모든 `/api` 라우트를 등록한 뒤에 정적 제공을 건다(참조 문서 '정적 제공과 SPA 대체 응답').
     _register_frontend(application, resolved.frontend_dist)

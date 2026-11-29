@@ -106,6 +106,12 @@ backend/
    | `GUIDELINE_SEARCH` | `fake` | `GUIDELINE_SEARCHES` | `guideline_search` |
    | `PATIENT_DATA` | `sqlite` (`fake`도 등록) | `PATIENT_DATA_PORTS` | `patient_data` |
    | `RECOMMENDER` | `fake` | `RECOMMENDATION_GENERATORS` | `recommendation_generator` |
+   | `AGENT` | `fake` | `AGENT_MODELS` | `ChatDeps.model` (`Components.agent_model`). `app.state.chat_deps`에 둔다 |
+   | `AGENT_MODEL` | `claude-opus-5-5` | — | `AGENT=real`의 모델 ID |
+   | `AGENT_EFFORT` | `medium` (`low`·`medium`·`high`) | — | `AGENT=real`의 `reasoning_effort` |
+   | `AGENT_MAX_TOKENS` | `8000` (1 이상) | — | `AGENT=real`의 응답 한 번 상한(thinking 포함) |
+   | `AGENT_TURN_TIMEOUT_S` | `120` (0 초과) | — | `ChatDeps.turn_timeout_s`: 대화 한 턴의 시간 제한. `real` 모델의 HTTP 상한에도 쓴다 |
+   | `FAKE_AGENT_TOKEN_DELAY_S` | `0.02` (0 이상) | — | `FakeChatModel`의 답변 조각 간격(초) |
    | `FAKE_INTAKE_DELAY_S` | `2.0` (0 이상) | — | `FakeEstimator.delay_s` |
    | `RECOMMENDATION_TIMEOUT_S` | `120` (0 초과) | — | `RecommendationDeps.timeout_s` |
    | `FAKE_INTAKE_SCENARIOS` | `{}` (JSON) | — | `FakeEstimator.scenarios`. 모르는 시나리오 값은 `ConfigError` |
@@ -116,8 +122,8 @@ backend/
 
    저장소 경로와 시연일 설정(`VAR_DIR`, `SEED_PATH`, `DEMO_DATE`)은 `docs/specs/storage-seed.md`에 정리했다.
 
-2. `create_app()`이 먼저 `AppRuntime`(이벤트 버스·앱 소유 태스크·쓰기 실행기·앱 시계)을 만들고, `build_components(settings, runtime)`로 다섯 구현을 만들어 `app.state`에 둔다. 구현 속성 외에 `settings`, `intake_runner`(분석 작업 실행기), `normalize_slots`(업로드 정규화 동시 실행 세마포어)도 `app.state`에 있다. 등록되지 않은 이름이면 설정 이름과 값을 담은 `ConfigError`를 던진다.
-3. 실제 구현은 `app/wiring.py`의 해당 등록부에 `이름 → 생성 함수(Settings)`로 추가한다. `PATIENT_DATA_PORTS`만 생성 함수가 `(Settings, AppRuntime)`을 받는다(`sqlite`는 런타임을 쓰고 `fake`는 무시한다). 생성 함수 안에서 구현 모듈을 import해, 그 이름이 선택됐을 때만 SDK·색인을 읽게 한다. 외부 SDK·파일 읽기가 없는 순수 모듈(Fake 구현, `rule`)은 예외로 모듈 상단에서 import한다.
+2. `create_app()`이 먼저 `AppRuntime`(이벤트 버스·앱 소유 태스크·쓰기 실행기·앱 시계)을 만들고, `build_components(settings, runtime)`로 다섯 구현과 대화 에이전트의 채팅 모델(`AGENT_MODELS`)을 만든다. 다섯 구현은 `app.state`에 두고, 채팅 모델은 `ChatDeps`에 담아 `app.state.chat_deps`에 둔다(체크포인터는 lifespan이 연다). 구현 속성 외에 `settings`, `intake_runner`(분석 작업 실행기), `normalize_slots`(업로드 정규화 동시 실행 세마포어)도 `app.state`에 있다. 등록되지 않은 이름이면 설정 이름과 값을 담은 `ConfigError`를 던진다.
+3. 실제 구현은 `app/wiring.py`의 해당 등록부에 `이름 → 생성 함수(Settings)`로 추가한다. `PATIENT_DATA_PORTS`만 생성 함수가 `(Settings, AppRuntime)`을 받는다(`sqlite`는 런타임을 쓰고 `fake`는 무시한다). `AGENT_MODELS: dict[str, Callable[[Settings], BaseChatModel]]`은 `fake`(`FakeChatModel`)와 `real`(`ChatAnthropic`)을 등록한다. `real`은 `ANTHROPIC_API_KEY`가 없거나 비면 앱 생성 때 `ConfigError("AGENT=real requires ANTHROPIC_API_KEY")`를 던지고, `thinking`은 직접 지정하지 않으며(끄거나 예산을 주면 API가 400), `max_retries=1`이다. `wiring.py`·`main.py` 모듈 상단에서 `langchain_anthropic`을 import하지 않아 `fake`일 때는 SDK를 읽지 않는다. 생성 함수 안에서 구현 모듈을 import해, 그 이름이 선택됐을 때만 SDK·색인을 읽게 한다. 외부 SDK·파일 읽기가 없는 순수 모듈(Fake 구현, `rule`)은 예외로 모듈 상단에서 import한다.
 
    ```python
    def _build_vlm_estimator(settings: Settings) -> IntakeEstimator:
@@ -126,7 +132,7 @@ backend/
        return VlmEstimator(...)
    ```
 
-4. 테스트는 `monkeypatch.setitem(wiring.<등록부>, "alt", factory)`로 대체 구현을 등록한다. `tests/conftest.py`가 설정 환경 변수를 기본값으로 고정하므로, 설정을 추가하면 `SETTING_ENV_DEFAULTS`에도 넣는다(사진 분석 설정 5개 포함). `NUTRITION_ENGINE`은 예외로, 기본값 `rule`이 아니라 `fake`로 고정한다. 기존 테스트의 기대값이 Fake 엔진 값이기 때문이며, 규칙 엔진이 필요한 테스트는 `nutrition_engine="rule"`을 명시한다. 기본값 자체를 확인할 때는 `clean_settings_env`로 고정을 지우되, 이 픽스처는 `VAR_DIR` 고정도 지우므로 저장소에 쓰는 테스트는 `tests/storage/conftest.py`의 `default_settings_var_dir`를 쓴다.
+4. 테스트는 `monkeypatch.setitem(wiring.<등록부>, "alt", factory)`로 대체 구현을 등록한다. `tests/conftest.py`가 설정 환경 변수를 기본값으로 고정하므로, 설정을 추가하면 `SETTING_ENV_DEFAULTS`에도 넣는다(사진 분석 설정 5개 포함). 대화 설정은 `AGENT=fake`, `FAKE_AGENT_TOKEN_DELAY_S=0`으로 고정한다. `NUTRITION_ENGINE`은 예외로, 기본값 `rule`이 아니라 `fake`로 고정한다. 기존 테스트의 기대값이 Fake 엔진 값이기 때문이며, 규칙 엔진이 필요한 테스트는 `nutrition_engine="rule"`을 명시한다. 기본값 자체를 확인할 때는 `clean_settings_env`로 고정을 지우되, 이 픽스처는 `VAR_DIR` 고정도 지우므로 저장소에 쓰는 테스트는 `tests/storage/conftest.py`의 `default_settings_var_dir`를 쓴다.
 
 ### 실행
 
@@ -146,7 +152,7 @@ uv run python -m scripts.export_openapi   # frontend/src/api/generated/openapi.j
 ## 제약사항
 
 - Python 3.12 계열만 지원한다(`requires-python = ">=3.12,<3.13"`). 의존성 버전은 `uv.lock`으로 고정한다.
-- HTTP 엔드포인트는 `GET /api/health`, 환자·추천·처방 API(`docs/specs/patient-recommendation-api.md`), 사진 업로드·끼니·전량 기록 API와 `GET /api/events` SSE(`docs/specs/photo-pipeline.md`)다. VLM 섭취 추정(`claude`)과 가이드라인 검색(`chroma`·`bm25`·`hybrid`·`hybrid_rerank`)은 등록돼 있지만 기본값은 `fake`다. 실제 추천 에이전트는 등록돼 있지 않으며 후속 토픽에서 붙인다. 프론트엔드 화면 ①②는 생성 클라이언트로 실제 API를 부르고, 백엔드 없이 개발할 때만 MSW 모의를 쓴다(`docs/specs/frontend-shell-upload.md`).
+- HTTP 엔드포인트는 `GET /api/health`, 환자·추천·처방 API(`docs/specs/patient-recommendation-api.md`), 사진 업로드·끼니·전량 기록 API와 `GET /api/events` SSE(`docs/specs/photo-pipeline.md`)다. VLM 섭취 추정(`claude`)과 가이드라인 검색(`chroma`·`bm25`·`hybrid`·`hybrid_rerank`)은 등록돼 있지만 기본값은 `fake`다. 대화 에이전트(`AGENT=fake|real`)는 등록돼 있고 기본값은 `fake`다(`docs/specs/agent-chat.md`, 스레드·대화 API 포함). 실제 추천 카드 생성기는 `RECOMMENDATION_GENERATORS`에 등록돼 있지 않으며 후속 토픽에서 붙인다. 프론트엔드 화면 ①②는 생성 클라이언트로 실제 API를 부르고, 백엔드 없이 개발할 때만 MSW 모의를 쓴다(`docs/specs/frontend-shell-upload.md`).
 - 접근 제어와 rate limiting이 없다(파일럿 전제). 서버는 기본 호스트 `127.0.0.1`로 띄운다.
 - `EstimationRequest`의 이미지 경로는 계약 단계에서 검증하지 않는다. 사진을 실제로 여는 구현(VLM 어댑터·업로드 API)은 경로가 `var/photos/` 안인지 확인하고 이미지 내용을 검증해야 한다.
 - 타입 검사는 pyright(dev 의존성, 대상 `app`)로 한다. CI, Docker는 쓰지 않는다.

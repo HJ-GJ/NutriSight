@@ -27,6 +27,7 @@ from app.jobs.runner import IntakeJobRunner
 from app.main import create_app
 from app.nutrition.fake import FakeNutritionEngine
 from app.nutrition.types import AlertResult, AlertRules, DailyIntake
+from app.services.chat import ChatDeps
 from app.services.meals import PHOTO_STATUS_CHANGED_EVENT
 from app.services.runtime import AppRuntime
 from tests.jobs.support import TIMEOUT, fetch_all
@@ -85,6 +86,14 @@ class RunningApp:
     @property
     def runtime(self) -> AppRuntime:
         return self.app.state.runtime
+
+    @property
+    def chat_deps(self) -> ChatDeps:
+        return self.app.state.chat_deps
+
+    @property
+    def app_db(self) -> Path:
+        return storage_paths(self.app.state.settings).app_db
 
     @property
     def runner(self) -> IntakeJobRunner:

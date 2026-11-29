@@ -46,11 +46,17 @@ async def event_stream(bus: EventBus) -> AsyncIterator[dict[str, str]]:
             return
 
 
+def sse_response(stream: AsyncIterator[dict[str, str]]) -> EventSourceResponse:
+    """`{"event", "data"}` dict를 내는 `stream`의 SSE 응답(15초 주석 ping, `id` 없음).
+
+    시스템 SSE와 대화 질문 SSE가 함께 쓴다. `data`는 호출자가 JSON 문자열로 만들어 넘긴다.
+    """
+    return EventSourceResponse(stream, ping=PING_INTERVAL_S, ping_message_factory=ping_message)
+
+
 def event_source_response(bus: EventBus) -> EventSourceResponse:
     """`bus`를 구독하는 SSE 응답(15초 주석 ping)."""
-    return EventSourceResponse(
-        event_stream(bus), ping=PING_INTERVAL_S, ping_message_factory=ping_message
-    )
+    return sse_response(event_stream(bus))
 
 
 @router.get("/events", include_in_schema=False)

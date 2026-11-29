@@ -126,6 +126,18 @@ class RecommendationNotEditableError(PatientDataError):
     """상태가 `active`가 아닌 카드는 고칠 수 없다."""
 
 
+class StaleRecommendationError(PatientDataError):
+    """`expected_updated_at`이 저장된 `updated_at`과 다르다(다른 수정이 먼저 커밋됐다)."""
+
+
+class DoctorItemRemovedError(PatientDataError):
+    """대화 수정이 의사가 추가한 항목을 빠뜨렸다. `item_ids`는 빠진 ID(카드 순서)다."""
+
+    def __init__(self, item_ids: tuple[str, ...]) -> None:
+        super().__init__(f"의사가 추가한 항목은 대화로 지울 수 없다: {list(item_ids)}")
+        self.item_ids = item_ids
+
+
 class PatientDataPort(Protocol):
     """화면·에이전트 도구가 환자 데이터를 읽고 추천 카드를 고치는 인터페이스."""
 

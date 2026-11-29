@@ -94,3 +94,19 @@ def test_export_contains_pipeline_write_paths(tmp_path: Path) -> None:
         "/api/meal-orders/{meal_order_id}/staff-zero",
     ):
         assert "post" in spec["paths"].get(path, {}), path
+
+
+def test_export_contains_thread_routes_and_message_stream(tmp_path: Path) -> None:
+    spec = json.loads(export_cli.export_openapi(tmp_path / "openapi.json").read_text("utf-8"))
+    paths = spec["paths"]
+
+    for path, method in (
+        ("/api/patients/{patient_id}/threads", "get"),
+        ("/api/patients/{patient_id}/threads", "post"),
+        ("/api/threads/{thread_id}/messages", "get"),
+        ("/api/threads/{thread_id}/messages", "post"),
+    ):
+        assert method in paths.get(path, {}), (method, path)
+    post_messages = paths["/api/threads/{thread_id}/messages"]["post"]
+    assert "requestBody" in post_messages
+    assert list(post_messages["responses"]["200"]["content"]) == ["text/event-stream"]

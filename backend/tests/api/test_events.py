@@ -1,8 +1,9 @@
 """`GET /api/events` SSE 테스트 (스펙 3.8, G8).
 
 이벤트 생성기(`event_stream`)는 테스트 루프에 묶은 버스로 직접 돌려 직렬화·넘침·끊김을 본다.
-라우트는 lifespan을 돌린 앱에 ASGI 메시지를 직접 보내 응답 머리·본문 조각·끊김을 본다
-(`httpx.ASGITransport`는 응답 본문을 끝까지 모으므로 끝나지 않는 스트림에 쓸 수 없다).
+라우트는 lifespan을 돌린 앱에 ASGI 메시지를 직접 보내(`tests/api/asgi_call.py`) 응답 머리·본문
+조각·끊김을 본다(`httpx.ASGITransport`는 응답 본문을 끝까지 모으므로 끝나지 않는 스트림에 쓸 수
+없다).
 기다림은 모두 `TIMEOUT` 상한을 둔다.
 """
 
@@ -12,7 +13,6 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 from sse_starlette.event import ensure_bytes
@@ -20,6 +20,7 @@ from sse_starlette.event import ensure_bytes
 from app.api.events import PING_INTERVAL_S, event_source_response, event_stream
 from app.events.bus import SUBSCRIBER_QUEUE_SIZE, Event, EventBus
 from app.services.meals import PHOTO_STATUS_CHANGED_EVENT
+from tests.api.asgi_call import AsgiCall
 from tests.api.pipeline_support import running_app
 from tests.jobs.support import TIMEOUT
 
@@ -121,49 +122,11 @@ def test_response_pings_every_15_seconds_with_comment() -> None:
 # 라우트 ---------------------------------------------------------------------
 
 
-class _AsgiCall:
-    """앱에 GET 요청 하나를 보내고 받은 메시지를 큐에 모은다. `disconnect()`로 끊는다."""
-
-    def __init__(self, path: str) -> None:
-        self.scope: dict[str, Any] = {
-            "type": "http",
-            "asgi": {"version": "3.0"},
-            "http_version": "1.1",
-            "method": "GET",
-            "scheme": "http",
-            "path": path,
-            "raw_path": path.encode(),
-            "query_string": b"",
-            "headers": [(b"host", b"testserver"), (b"accept", b"text/event-stream")],
-            "client": ("127.0.0.1", 1),
-            "server": ("testserver", 80),
-        }
-        self.sent: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-        self._requested = False
-        self._disconnected = asyncio.Event()
-
-    async def receive(self) -> dict[str, Any]:
-        if not self._requested:
-            self._requested = True
-            return {"type": "http.request", "body": b"", "more_body": False}
-        await self._disconnected.wait()
-        return {"type": "http.disconnect"}
-
-    async def send(self, message: dict[str, Any]) -> None:
-        await self.sent.put(message)
-
-    def disconnect(self) -> None:
-        self._disconnected.set()
-
-    async def next_message(self) -> dict[str, Any]:
-        return await asyncio.wait_for(self.sent.get(), TIMEOUT)
-
-
 async def test_route_streams_bus_events_and_unsubscribes_on_disconnect(pipeline_db: Path) -> None:
     async with running_app() as api:
         bus = api.runtime.bus
-        call = _AsgiCall("/api/events")
-        task = asyncio.ensure_future(api.app(call.scope, call.receive, call.send))
+        call = AsgiCall("/api/events")
+        task = call.start(api.app)
         try:
             start = await call.next_message()
             assert start["type"] == "http.response.start"
@@ -173,11 +136,7 @@ async def test_route_streams_bus_events_and_unsubscribes_on_disconnect(pipeline_
 
             await _wait_subscribers(bus, 1)
             bus.publish(Event(PHOTO_STATUS_CHANGED_EVENT, PHOTO_EVENT_DATA))
-            body = b""
-            async with asyncio.timeout(TIMEOUT):
-                while b"\r\n\r\n" not in body:
-                    message = await call.next_message()
-                    body += message.get("body", b"")
+            body = await call.read_until(b"\r\n\r\n")
             lines = _lines(body)
             assert lines[0] == f"event: {PHOTO_STATUS_CHANGED_EVENT}"
             assert json.loads(lines[1].removeprefix("data: ")) == PHOTO_EVENT_DATA

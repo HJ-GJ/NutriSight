@@ -22,6 +22,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -244,6 +245,34 @@ class PrescriptionOut(_ViewModel):
     status: Literal["confirmed"]
 
 
+# 대화 스레드 (대화 스펙 3.3) ----------------------------------------------------
+
+
+class ThreadOut(_ViewModel):
+    """대화 스레드 한 건. `created_at`은 저장 문자열 그대로, `title`은 첫 질문 전 null이다."""
+
+    thread_id: str
+    patient_id: str
+    created_at: str
+    title: str | None
+
+
+class MessageOut(_ViewModel):
+    """화면에 보이는 메시지 하나: 질문(`user`) 또는 본문 있는 답변(`assistant`)."""
+
+    role: Literal["user", "assistant"]
+    text: str
+
+
+class ThreadMessagesOut(_ViewModel):
+    """스레드의 지난 메시지. `running`은 이 스레드에 실행 중인 턴이 있는가다."""
+
+    thread_id: str
+    patient_id: str
+    running: bool
+    messages: list[MessageOut]
+
+
 # 요청 ----------------------------------------------------------------------
 
 
@@ -336,3 +365,14 @@ class ConfirmRequest(_RequestModel):
     def to_item_ids(self) -> tuple[str, ...]:
         """서비스로 넘길 `item_id` tuple(요청 순서 그대로)."""
         return tuple(self.item_ids)
+
+
+MESSAGE_TEXT_MAX = 2000  # 대화 질문 길이 상한(앞뒤 공백을 뗀 뒤 글자 수)
+
+
+class MessageCreate(_RequestModel):
+    """대화 질문 본문. `text`는 앞뒤 공백을 뗀 뒤 1~2,000자다(대화 스펙 3.3)."""
+
+    text: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MESSAGE_TEXT_MAX)
+    ]

@@ -3,18 +3,20 @@
 Pydantic 입력 검증기, 생성기 결과 검증, 포트 저장이 같은 함수를 쓴다.
 dataclass 타입 주석은 실행 중 값을 보장하지 않으므로 값마다 타입과 범위를 검사한다.
 위반이면 `ValueError`를 던진다.
+대화 수정의 병합 `merge_chat_edit`도 여기 있으며 의사 항목 누락에 `DoctorItemRemovedError`를 던진다.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 
 from app.recommender.generator_types import GeneratedCard
 from app.services.ports import (
     AddedBy,
+    DoctorItemRemovedError,
     EvidenceRef,
     ModifiedBy,
     PrescriptionType,
@@ -189,3 +191,41 @@ def validate_generated_card(card: object) -> None:
     if not isinstance(card, GeneratedCard):
         raise ValueError(f"생성 결과는 GeneratedCard여야 한다: {type(card).__name__}")
     validate_generated_items(card.items, card.cautions)
+
+
+def merge_chat_edit(
+    current_items: tuple[RecommendationItem, ...], edits: tuple[RecommendationItem, ...]
+) -> tuple[RecommendationItem, ...]:
+    """대화 편집을 현재 항목에 병합한다. 요청 순서가 새 순서이고 빠진 에이전트 항목은 삭제된다.
+
+    기존 `item_id`는 `added_by`·`type`을 유지하고, 의사 항목은 `evidence`도 유지한다(에이전트
+    항목은 요청의 `evidence`). 새 `item_id`는 `added_by = agent`로 만든다. 현재 의사 항목이
+    `edits`에 없으면 `DoctorItemRemovedError`다(`ValueError`가 아니다).
+    항목 값 규칙은 검사하지 않는다(`validate_items`).
+    """
+    edited_ids = {edit.item_id for edit in edits}
+    removed = tuple(
+        item.item_id
+        for item in current_items
+        if item.added_by is AddedBy.DOCTOR and item.item_id not in edited_ids
+    )
+    if removed:
+        raise DoctorItemRemovedError(removed)
+    by_id = {item.item_id: item for item in current_items}
+    return tuple(_merge_chat_item(by_id.get(edit.item_id), edit) for edit in edits)
+
+
+def _merge_chat_item(
+    existing: RecommendationItem | None, edit: RecommendationItem
+) -> RecommendationItem:
+    if existing is None:
+        return replace(edit, added_by=AddedBy.AGENT)
+    evidence = existing.evidence if existing.added_by is AddedBy.DOCTOR else edit.evidence
+    return replace(
+        existing,
+        title=edit.title,
+        detail=edit.detail,
+        duration_days=edit.duration_days,
+        review_date=edit.review_date,
+        evidence=evidence,
+    )

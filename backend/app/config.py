@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,6 +29,14 @@ DEFAULT_INTAKE_WORKERS = 2
 DEFAULT_INTAKE_TIMEOUT_S = 60.0
 DEFAULT_INTAKE_AUTO_RETRIES = 1
 DEFAULT_UPLOAD_MAX_BYTES = 10_485_760  # 10 MiB
+DEFAULT_AGENT = "fake"
+DEFAULT_AGENT_MODEL = "claude-opus-5-5"
+DEFAULT_AGENT_EFFORT = "medium"
+DEFAULT_AGENT_MAX_TOKENS = 8000
+DEFAULT_AGENT_TURN_TIMEOUT_S = 120.0
+DEFAULT_FAKE_AGENT_TOKEN_DELAY_S = 0.02
+
+AgentEffort = Literal["low", "medium", "high"]
 
 _DEMO_DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 DEMO_DATE_FORMAT_ERROR = "시연일 형식이 잘못됐다(YYYY-MM-DD)"
@@ -38,11 +47,13 @@ class ConfigError(Exception):
 
 
 class Settings(BaseSettings):
-    """다섯 계약의 구현 이름과 실행 설정.
+    """다섯 계약과 채팅 모델의 구현 이름, 실행 설정.
 
     실행 설정은 Fake 섭취 추정 지연·시나리오, 추천 생성 시간 제한, 사진 분석 작업(워커 수·시간
-    제한·자동 재시도)과 업로드 크기 상한, 저장소 경로, 시연일, 프론트엔드 빌드 경로다.
-    환자 데이터 포트는 `sqlite`, 판단 알고리즘은 `rule`, 나머지 구현은 `fake`가 기본이다.
+    제한·자동 재시도)과 업로드 크기 상한, 대화 에이전트(채팅 모델·effort·토큰 상한·턴 시간 제한·
+    가짜 모델 지연), 저장소 경로, 시연일, 프론트엔드 빌드 경로다.
+    환자 데이터 포트는 `sqlite`, 판단 알고리즘은 `rule`, 나머지 구현과 채팅 모델은 `fake`가
+    기본이다.
     """
 
     model_config = SettingsConfigDict(env_file=BACKEND_ENV_FILE, extra="ignore")
@@ -64,6 +75,14 @@ class Settings(BaseSettings):
     intake_timeout_s: float = Field(default=DEFAULT_INTAKE_TIMEOUT_S, gt=0)
     intake_auto_retries: int = Field(default=DEFAULT_INTAKE_AUTO_RETRIES, ge=0)
     upload_max_bytes: int = Field(default=DEFAULT_UPLOAD_MAX_BYTES, gt=0)
+    # 대화 에이전트 설정(대화 스펙 3.8): 채팅 모델 등록부 이름, `real`의 모델 ID·effort·응답 한 번의
+    # 토큰 상한(thinking 포함), 대화 한 턴의 시간 제한(초), 가짜 모델의 답변 조각 간격(초).
+    agent: str = DEFAULT_AGENT
+    agent_model: str = DEFAULT_AGENT_MODEL
+    agent_effort: AgentEffort = DEFAULT_AGENT_EFFORT
+    agent_max_tokens: int = Field(default=DEFAULT_AGENT_MAX_TOKENS, ge=1)
+    agent_turn_timeout_s: float = Field(default=DEFAULT_AGENT_TURN_TIMEOUT_S, gt=0)
+    fake_agent_token_delay_s: float = Field(default=DEFAULT_FAKE_AGENT_TOKEN_DELAY_S, ge=0)
     var_dir: Path = DEFAULT_VAR_DIR
     seed_path: Path = DEFAULT_SEED_PATH
     # `pnpm build` 결과 디렉토리. `index.html`이 있을 때만 정적 제공을 켠다

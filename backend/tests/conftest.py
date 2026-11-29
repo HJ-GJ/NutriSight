@@ -9,6 +9,8 @@
    `UPLOAD_MAX_BYTES`·`FAKE_INTAKE_SCENARIOS`)와 `SEED_PATH`·`VAR_DIR`·`FRONTEND_DIST`를
    기본값으로 고정한다. `NUTRITION_ENGINE`은 예외로, 기본값 `rule`이 아니라 `fake`로 고정한다.
    기존 테스트의 기대값(목표 1,500 kcal, 판정 `none`)이 Fake 엔진 값이기 때문이다.
+   대화 에이전트는 `AGENT=fake`(가짜 채팅 모델)로 고정하고, `FAKE_AGENT_TOKEN_DELAY_S`는 기본값
+   `0.02`가 아니라 `0`으로 고정해 답변 조각 사이에 기다리지 않게 한다.
    수집용 `VAR_DIR`는 계산만 한 임시 경로로, 디렉토리를 만들지 않는다. 모듈 수준 앱은
    lifespan을 실행하지 않아 이 경로에 쓰지 않고, 파일을 쓰는 테스트는 autouse fixture가
    `tmp_path / "var"`로 덮어쓴다. 수집용 `FRONTEND_DIST`는 없는 경로라 정적 제공이 꺼진다.
@@ -46,6 +48,8 @@ SETTING_ENV_DEFAULTS: dict[str, str] = {
     "INTAKE_AUTO_RETRIES": "1",
     "UPLOAD_MAX_BYTES": "10485760",
     "FAKE_INTAKE_SCENARIOS": "{}",
+    "AGENT": "fake",
+    "FAKE_AGENT_TOKEN_DELAY_S": "0",
     "SEED_PATH": str(DEFAULT_SEED_PATH),
     "VAR_DIR": str(Path(tempfile.gettempdir()) / "nutrisight-test-collect-var"),
     # 존재하지 않는 경로로 고정해 수집 시점의 앱이 저장소의 `frontend/dist`에 영향받지 않게 한다.

@@ -4,7 +4,7 @@
 
 ## 개요
 
-의사 화면(③)과 에이전트 도구가 같은 데이터를 본다. 화면은 HTTP API로, 에이전트는 `PatientDataPort`로 들어오고, 둘 다 같은 서비스 함수를 거쳐 `var/app.db`를 읽고 쓴다. 추천 카드 수정은 화면 경로(PATCH)와 포트 경로가 `save_items` 하나를 공유한다.
+의사 화면(③)과 에이전트 도구가 같은 데이터를 본다. 화면은 HTTP API로, 에이전트는 `PatientDataPort`로 들어오고, 둘 다 같은 서비스 함수를 거쳐 `var/app.db`를 읽고 쓴다. 추천 카드 수정은 화면 경로(PATCH), 대화 경로(`edit_by_chat`), 포트 경로가 `save_items` 하나를 공유한다.
 
 - 환자 목록·요약·섭취 추이·경고·현재 추천 카드를 읽는다. 기준일은 요청마다 `seed_meta.demo_date`에서 읽고 서버 날짜를 쓰지 않는다.
 - 의사가 추천 카드 항목을 고치고(PATCH), 항목을 골라 처방으로 확정하고, 추천 없이 처방을 직접 만든다. 확정된 처방을 바꾸는 API는 없다.
@@ -37,7 +37,7 @@ backend/app/
     clock.py             AppClock, 시각 형식·단조 증가 보정 함수
     item_rules.py        ItemEdit, 항목·근거·카드 공통 검증 규칙
     patients.py          환자 목록·요약·섭취 기간·일별 섭취·자주 남긴 메뉴 (동기)
-    recommendations.py   카드 조회·수정·확정 (save_items, edit_by_doctor, merge_doctor_edit, confirm_recommendation)
+    recommendations.py   카드 조회·수정·확정 (save_items, edit_by_doctor, merge_doctor_edit, edit_by_chat, confirm_recommendation)
     prescriptions.py     처방 작성·이력, insert_prescription_record
     generation.py        create_recommendation, on_alert_evaluated, RecommendationDeps, PatientLocks
     sqlite_patient_data.py  SqlitePatientData (PatientDataPort 구현)
@@ -225,6 +225,17 @@ ID는 `rec_` + uuid4 hex(추천), `rx_` + uuid4 hex(처방)다.
 - 새 `item_id`는 요청 값으로 만들고 `added_by = doctor`, `evidence = []`다.
 - 결과 카드는 `last_modified_by = doctor`, `thread_id = null`이고 `recommendation.updated`를 발행한다.
 
+**대화 병합 규칙** (`edit_by_chat` → `merge_chat_edit`, 검사·병합·저장은 쓰기 실행기의 한 쓰기 트랜잭션, 대화 에이전트 `docs/specs/agent-chat.md`)
+
+`edit_by_chat(conn, patient_id, recommendation_id, edits, thread_id, expected_updated_at, now)`는 대화의 `draft_prescription`이 카드를 저장하는 유일한 경로다. `PatientDataPort.update_recommendation`은 낙관적 잠금이 없어 대화가 쓰지 않는다(포트 계약은 바뀌지 않는다).
+
+- 오류 판정 순서: 카드 없음·다른 환자의 카드 → `RecommendationNotFoundError`, 저장된 `updated_at`이 `expected_updated_at`과 다름 → `StaleRecommendationError`, 현재 의사 항목이 `edits`에 없음 → `DoctorItemRemovedError(빠진 ID)`, 항목 규칙·`thread_id` 위반 → `ValueError`, `active` 아님 → `RecommendationNotEditableError`. 기대 시각을 병합 전에 보므로 옛 카드 기준 요청이 의사 항목 누락으로 분류되지 않는다.
+- `edits`가 카드의 새 항목 목록이다. 순서도 요청을 따르고, 빠진 에이전트 항목은 삭제된다. **의사 항목(`added_by = doctor`)은 지울 수 없다.**
+- 현재 카드에 있는 `item_id`는 `title`·`detail`·`duration_days`·`review_date`를 요청 값으로 바꾸고 `type`·`added_by`는 현재 값을 유지한다. `evidence`는 에이전트 항목이면 요청 값, 의사 항목이면 현재 값이다. 새 `item_id`는 `added_by = agent`다.
+- 결과 카드는 `last_modified_by = chat`, `thread_id = <대화 스레드>`이고 `recommendation.updated`를 발행한다.
+- 검사와 저장이 한 트랜잭션이고 모든 쓰기가 쓰기 실행기 스레드 하나를 지나므로, 의사의 PATCH가 먼저 커밋되면 대화의 저장은 `Stale`로 거절되고, 대화가 먼저면 의사의 PATCH가 자기 `expected_updated_at`으로 `stale`(409)을 받는다.
+- `DoctorItemRemovedError`는 `services/ports.py`에 있고(`StaleRecommendationError`도 같다) `services/recommendations.py`가 같은 이름으로 다시 내보내므로 기존 import 경로는 그대로 동작한다. 대화 도구는 이 예외를 사유(`doctor_item_removed`·`card_changed` 등)로 바꿔 모델에 돌려준다.
+
 **확정** (`confirm_recommendation`)
 
 - 오류 판정 순서: 빈 `item_ids` 422(요청 검증) → 카드 없음 404 → `active` 아님 409 → stale 409 → 카드에 없는 `item_id` 422.
@@ -336,7 +347,7 @@ class EventBus:
 | 이벤트 | 데이터 | 발행 시점 |
 | --- | --- | --- |
 | `recommendation.created` | `{recommendation_id, patient_id, status, at}` | 새 카드 커밋 뒤 (`active`·`failed` 모두) |
-| `recommendation.updated` | `{recommendation_id, patient_id, modified_by, thread_id, at}` | PATCH·포트 수정 커밋 뒤 |
+| `recommendation.updated` | `{recommendation_id, patient_id, modified_by, thread_id, at}` | PATCH·대화 수정·포트 수정 커밋 뒤 |
 | `prescription.confirmed` | `{prescription_id, patient_id, recommendation_id, at}` | 확정·직접 작성 커밋 뒤 |
 
 `at`은 앱 시각 문자열이다. 이벤트는 커밋이 끝난 뒤에만 발행되고, 쓰기가 실패하면(서비스 예외·저장소 예외) DB도 바뀌지 않고 발행도 없다. 커밋된 쓰기의 이벤트는 호출한 요청 스레드·태스크의 중단과 무관하게 쓰기 실행기 작업이 발행한다.
@@ -355,8 +366,8 @@ class EventBus:
 ## 제약사항
 
 - 접근 제어와 호출 제한(rate limit)이 없다. 파일럿 전제이며 화면의 역할 선택은 권한이 아니다.
-- 에이전트 경로(`SqlitePatientData.update_recommendation`)에는 낙관적 잠금이 없다. `active` 조건만 건다. 에이전트가 읽은 뒤 의사가 고친 내용을 에이전트가 덮어쓸 수 있다. 덮어써도 `recommendation.updated`가 발행되므로 화면은 다시 읽는다.
-- 대화 수정(`modified_by = chat`)에서 `chat_threads`에 없는 `thread_id`는 `sqlite3.IntegrityError`로 그대로 올라온다. 포트 계약 범위 밖이다.
+- 포트 경로(`SqlitePatientData.update_recommendation`)에는 낙관적 잠금이 없다. `active` 조건만 건다. 포트로 읽은 뒤 의사가 고친 내용을 덮어쓸 수 있다. 덮어써도 `recommendation.updated`가 발행되므로 화면은 다시 읽는다. 대화 에이전트는 이 경로를 쓰지 않고 낙관적 잠금이 있는 `edit_by_chat`을 쓴다. 그래서 현재 이 메서드를 부르는 실행 경로가 없고, 포트에 잠금을 더할지 메서드를 정리할지는 실제 카드 생성기 전환 때 정하는 것을 제안한다.
+- 대화 수정(`modified_by = chat`)에서 `chat_threads`에 없는 `thread_id`는 `sqlite3.IntegrityError`로 그대로 올라온다. 대화 라우트는 스레드 존재를 먼저 확인하므로 실제 대화에서는 일어나지 않는다.
 - `PatientLocks`는 환자 ID별 `asyncio.Lock`을 한 번 만든 뒤 지우지 않는다. 존재하지 않는 환자 ID로 다시 만들기를 부르면 404가 되기 전에 잠금이 생겨 사전이 커진다. 파일럿 규모에서는 감수한다.
 - `read` 모드는 트랜잭션을 열지 않아 여러 조회 사이의 일관성을 보장하지 않는다. 끼니 조회·사진 목록 라우트는 `snapshot`을 쓰지만, 환자 읽기 라우트와 `SqlitePatientData.get_intake_summary`는 아직 여러 조회를 `read`로 실행한다. 사진 파이프라인이 판정과 일별 섭취를 쓰므로 한 응답 안에서 커밋 전·후 값이 섞일 수 있다. 이 라우트들도 `snapshot`으로 바꾸는 것이 제안안이다.
 - 생성 맥락(`snapshot`)과 저장(`write`) 사이에는 시간 차가 있다. 그 사이의 변경은 "생성 중 다른 쓰기와 겹칠 때" 표대로 처리한다.
