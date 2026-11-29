@@ -1,14 +1,14 @@
 # NutriSight RAG — 마스터 진행 보고서와 단계별 개발 로드맵
 
 > **기준일:** 2026-11-28 KST · **소유 트랙:** RAG / 실제 추천 Agent 연동  
-> **형주 Fork:** HJ-GJ/NutriSight — **v0.5.2.1 T5 호환성 브랜치 `sync/rag-v0-5-2-1-t5`** (기존 v0.5.2 `feature/rag-v0-5-2-evidence-safety@f5f686e` 보존, PR [#27](https://github.com/AI-SMTP/NutriSight/pull/27) 병합 완료)  
-> **팀 기준:** AI-SMTP/NutriSight `develop@4fdfedb` (PR `#27` RAG v0.5.1 + PR `#42` `NUTRITION_ENGINE=rule` + **PR `#44` T5 Agent 기본 구조** 반영)  
-> **현재 단계:** **v0.5.2.1 T5 호환성 검증·공통 계약 협의안·v0.5.3 실험 계획서 작성 완료** → GP 교차검수 및 T5 협의(`requires_clinical_review`/`evidence_found`) 후 v0.5.3 Advanced Retrieval 착수 예정  
+> **형주 Fork:** HJ-GJ/NutriSight — **v0.5.3 실험 브랜치 `exp/rag-v0-5-3-advanced-retrieval`** (기존 `sync/rag-v0-5-2-1-t5@444a994` 및 `feature/rag-v0-5-2-evidence-safety@f5f686e` 보존)  
+> **팀 기준:** AI-SMTP/NutriSight `develop@4fdfedb` (PR `#27` RAG v0.5.1 + PR `#42` `NUTRITION_ENGINE=rule` + PR `#44` T5 Agent 기본 구조)  
+> **현재 단계:** **v0.5.3 1단계 무비용 실험(`EXP-01/04/05/06/07`, `$0.00`) 완료 및 2단계 유료 재색인 비용 산정(`$0.2518`, 승인 상한 `$0.50` 이내) 완료** — 현재 VM `OPENAI_API_KEY` 미설정으로 2단계 유료 실행 대기  
 > **주의:** 이 문서는 개발 상태를 기록하며 의료적 유효성 또는 임상 사용 승인을 의미하지 않습니다.
 
 ## 1. 보고 체계와 정본
 
-이 파일은 **현재 상태·결정·다음 단계**를 관리하는 단일 마스터 보고서입니다. 날짜별 평가 수치와 한계는 [2026-11-28 독립 성능평가](RAG_EVALUATION_2026-11-28.md)에, 실제 API 스모크 결과는 [2026-11-28 Large API 스모크 보고서](RAG_LARGE_API_SMOKE_TEST_2026-11-28.md)에, 검색 고도화 A/B/C 평가는 [2026-11-28 검색 고도화 보고서](RAG_RETRIEVAL_QUALITY_UPGRADE_2026-11-28.md)에, PR #18 리뷰 반영 검증은 [2026-11-28 PR #18 리뷰 검증 보고서](RAG_PR18_REVIEW_VALIDATION_2026-11-28.md)에, v0.5/v0.5.1 T4·PR #28 통합 검증은 [v0.5 통합 보고서](RAG_V0_5_INTEGRATION_2026-11-28.md) 및 [v0.5.1 팀 통합 보고서](RAG_V0_5_1_TEAM_INTEGRATION_2026-11-28.md)에, v0.5.2 안전·근거 안정화 검증은 [v0.5.2 안정화 보고서](RAG_V0_5_2_EVIDENCE_SAFETY_2026-11-28.md)에, **v0.5.2.1 T5 호환성·계약 협의안은 [v0.5.2.1 T5 호환성 보고서](RAG_V0_5_2_1_T5_COMPATIBILITY_2026-11-28.md)**에, **v0.5.3 검색 고도화 계획은 [v0.5.3 실험 계획서](RAG_V0_5_3_EXPERIMENT_PLAN_2026-11-28.md)**에, 기존 3종 실험의 상세 수치는 [v0.2 초기 구현 기록](rag-implementation-notes.md)에 보존합니다. Agent와의 함수 계약은 [T5 인계서](rag-agent-handoff.md)를 사용합니다.
+이 파일은 **현재 상태·결정·다음 단계**를 관리하는 단일 마스터 보고서입니다. 날짜별 평가 수치와 한계는 [2026-11-28 독립 성능평가](RAG_EVALUATION_2026-11-28.md)에, 실제 API 스모크 결과는 [2026-11-28 Large API 스모크 보고서](RAG_LARGE_API_SMOKE_TEST_2026-11-28.md)에, 검색 고도화 A/B/C 평가는 [2026-11-28 검색 고도화 보고서](RAG_RETRIEVAL_QUALITY_UPGRADE_2026-11-28.md)에, PR #18 리뷰 반영 검증은 [2026-11-28 PR #18 리뷰 검증 보고서](RAG_PR18_REVIEW_VALIDATION_2026-11-28.md)에, v0.5/v0.5.1 T4·PR #28 통합 검증은 [v0.5 통합 보고서](RAG_V0_5_INTEGRATION_2026-11-28.md) 및 [v0.5.1 팀 통합 보고서](RAG_V0_5_1_TEAM_INTEGRATION_2026-11-28.md)에, v0.5.2 안전·근거 안정화 검증은 [v0.5.2 안정화 보고서](RAG_V0_5_2_EVIDENCE_SAFETY_2026-11-28.md)에, v0.5.2.1 T5 호환성·계약 협의안은 [v0.5.2.1 T5 호환성 보고서](RAG_V0_5_2_1_T5_COMPATIBILITY_2026-11-28.md)에, **v0.5.3 실험 계획 및 1단계 실측 결과는 [v0.5.3 실험 계획서](RAG_V0_5_3_EXPERIMENT_PLAN_2026-11-28.md)와 [v0.5.3 1단계 결과 보고서](RAG_V0_5_3_STAGE1_RESULTS_2026-11-28.md)**에, 기존 3종 실험의 상세 수치는 [v0.2 초기 구현 기록](rag-implementation-notes.md)에 보존합니다. Agent와의 함수 계약은 [T5 인계서](rag-agent-handoff.md)를 사용합니다.
 
 **원칙:** 이미 실행한 실험 결과는 덮어쓰지 않습니다. 각 단계의 **기준 SHA / 원문 판본 / 질의셋 / 실행 주체 / 실측·모의 구분 / 남은 위험 / 결정**을 함께 기록합니다. 새 테스트마다 이 파일의 상태만 갱신하고, 재현 가능한 실험 상세는 별도 날짜별 보고서로 추가합니다.
 
