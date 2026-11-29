@@ -243,8 +243,21 @@ PATIENT_DATA_PORTS: dict[str, Callable[[Settings, AppRuntime], PatientDataPort]]
     "sqlite": _build_sqlite_patient_data,
     "fake": lambda settings, runtime: FakePatientData(),
 }
+
+
+def _build_agent_recommender(settings: Settings) -> RecommendationGenerator:
+    """`RECOMMENDER=agent` 선택 시 기존 `build_card_agent` 기반 생성기를 만든다."""
+    from app.recommender.agent.card_generator import AgentRecommendationGenerator
+
+    return AgentRecommendationGenerator(
+        model=_build(AGENT_MODELS, "agent", settings),
+        guideline_search=_build(GUIDELINE_SEARCHES, "guideline_search", settings),
+    )
+
+
 RECOMMENDATION_GENERATORS: dict[str, Callable[[Settings], RecommendationGenerator]] = {
     "fake": lambda settings: FakeRecommendationGenerator(),
+    "agent": _build_agent_recommender,
 }
 
 
@@ -334,11 +347,23 @@ def build_components(settings: Settings, runtime: AppRuntime) -> Components:
     환자 데이터 포트에는 `runtime`을 넘긴다. 구현을 만들 때 DB 파일을 열지 않는다.
     """
     port_factory = _lookup(PATIENT_DATA_PORTS, "patient_data", settings)
+    guideline_search = _build(GUIDELINE_SEARCHES, "guideline_search", settings)
+    agent_model = _build(AGENT_MODELS, "agent", settings)
+    rec_factory = _lookup(RECOMMENDATION_GENERATORS, "recommender", settings)
+    if rec_factory is _build_agent_recommender:
+        from app.recommender.agent.card_generator import AgentRecommendationGenerator
+
+        recommendation_generator: RecommendationGenerator = AgentRecommendationGenerator(
+            model=agent_model,
+            guideline_search=guideline_search,
+        )
+    else:
+        recommendation_generator = rec_factory(settings)
     return Components(
         intake_estimator=_build(INTAKE_ESTIMATORS, "intake_adapter", settings),
         nutrition_engine=build_nutrition_engine(settings),
-        guideline_search=_build(GUIDELINE_SEARCHES, "guideline_search", settings),
+        guideline_search=guideline_search,
         patient_data=port_factory(settings, runtime),
-        recommendation_generator=_build(RECOMMENDATION_GENERATORS, "recommender", settings),
-        agent_model=_build(AGENT_MODELS, "agent", settings),
+        recommendation_generator=recommendation_generator,
+        agent_model=agent_model,
     )
