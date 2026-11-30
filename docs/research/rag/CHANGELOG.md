@@ -4,6 +4,14 @@
 
 ---
 
+## v0.5.6 (2026-11-30 — Local Context-Aware Retrieval Upgrade, 추가 API 비용 `$0`)
+- **EXP-24 [P0] 기준선 100% 재현 & 공통 평가 규격**: 청크 비의존 `UnifiedSpanLocationContract` (원문 위치+연속 스팬/GLIM Table 5) 검증에서 4대 기준선(`13/17/18`, `17/17/20`, `17/18/21`, `16/17/19`)과 불일치 **`0건`**, 40그룹 빈 투영 `0건` 확인.
+- **EXP-25/26 [P0] Parent-Child × 로컬 ONNX × 통제 Ablation**: `Child 400/80 (3,349) → Parent ≤750 (1,404)` 결합 및 고정 `w=1:1, K=10` 5-Arm 분해 수행. **`bge_m3_int8__D_pc_plus_norm_cross`** 선정: **`Exact@3 = 18/27 (66.7%)`** *(사전목표 `>=20` 대비 `MISS`)*, **`Exact@5 = 22/27 (81.5%)` (`MET`)**, **`Cand@10 = 23/27 (85.2%)` (`CandMiss=4`, `MET`)**, **`>800자 = 0/81 (0.0%)` (`MET`)**, `MRR@10 = 0.7343`. 질의 분해(`Arm E`)는 `P95 = 831.61ms` 고지연으로 기각.
+- **EXP-27 [P0] 회귀 복구**: `CM-15a/b` 분리로 `NS09-A` 완전 복구, `CM-20/22/24/25` 보완으로 `CAL-06` 양 모델 Top-3 복구, 기존 실패 10건 전수 추적.
+- **EXP-28/29 [P1] 청크 최적화 & 독립 자원 벤치마크**: `Arctic` `300/60(15/27)`·`400/80(16/27)`·`500/100(16/27)` 비교 후 `400/80` 유지. 독립 서브프로세스 `VmHWM` 실측: `BGE-M3` `1,169.07 MiB` (`Warm P95 403.94ms`) vs `Arctic` `862.68 MiB` (`Warm P95 236.02ms`).
+- **EXP-30/31 [P0] 안전 회귀 & 후보 동결**: `11/11` OOS(개발셋 동결 임계치 `0.5505`), `20/20` 위험, `0/16` 과차단, `27/27` 조건 보존, `EvidenceRef`, `requires_clinical_review=True`, `NO_EVIDENCE` 전수 `PASS`. 매니페스트(`digest: 190a08fe...`, `vector_cache_sha256: 6a076d4e...`) 동결 및 **외부 GP 블라인드 평가 `READY / NOT RUN`**.
+  - 상세: [RAG_V0_5_6_FINAL_REPORT.md](current/v0.5.6/RAG_V0_5_6_FINAL_REPORT.md)
+
 ## v0.5.5 (2026-11-30 — Multilingual Retrieval & Candidate Quality Upgrade, 추가 API 비용 `$0`)
 - **EXP-17 [P0] 기준선 재현 (`PASS`)**: v2.2 Hybrid(`w=1:1, K=10`) `Exact@3 = 13/27 (48.1%)`, `Exact@5 = 17/27 (63.0%)`, `Cand@10 = 18/27 (66.7%)`, `CandMiss = 9`, `RankMiss = 5` 100% 재현.
 - **EXP-18 [P0] 질의 정규화·개념 매핑**: Group C(`23종` 출처 추적 매핑 + 표면 정규화)로 BM25 `Cand@10` `59.3% → 70.4%`, Fixed-Dense Hybrid `74.1%` (`27/27` 조건 보존, `NS09-A` 1건 회귀로 `CM-15` 정제 필요 → 조건부 채택).

@@ -1,7 +1,7 @@
 # NutriSight RAG — 버전별 문서 허브
 
 > 정리일: **2026-11-30 KST** · 기준 저장소: `HJ-GJ/NutriSight` (Upstream `AI-SMTP/NutriSight@4fdfedb`)  
-> 작업 브랜치: `exp/rag-v0-5-5-multilingual-retrieval` (기준: `exp/rag-v0-5-4-evidence-quality@d2e613a`)
+> 작업 브랜치: `exp/rag-v0-5-6-local-context-retrieval` (기준: `exp/rag-v0-5-5-multilingual-retrieval@bb43143`)
 
 본 디렉터리는 NutriSight RAG(T2)의 현재 상태, 버전별 패치노트, 로드맵, 실험 계획·결과, T5 Agent 인계 문서 및 과거 아카이브를 **단일 진입점**으로 관리합니다.  
 원문 출처 메타데이터([`docs/research/rag-sources/`](../rag-sources/README.md)) 및 팀 공용 문서([`docs/research/README.md`](../README.md))는 기존 경로를 그대로 유지합니다.
@@ -12,19 +12,32 @@
 
 | 순서 | 문서 | 용도 |
 | --- | --- | --- |
-| 1 | [CURRENT.md](CURRENT.md) | **현재 상태 요약** — 최신 기준 SHA, v0.5.5/v0.5.4/v0.5.3 실측 결과, 누적 API 비용, 미해결 항목, 다음 게이트 |
-| 2 | [CHANGELOG.md](CHANGELOG.md) | **버전별 패치노트** — `v0.2`부터 `v0.5.5`까지 변경·검증·결정 이력 |
-| 3 | [ROADMAP.md](ROADMAP.md) | **개발 로드맵** — 외부 GP 블라인드 평가 및 **v0.5.6+ 실제 RAG 모듈 구현 계획** |
-| 4 | [current/v0.5.5/](current/v0.5.5/RAG_V0_5_5_FINAL_REPORT.md) | **최신 v0.5.5 Multilingual Retrieval & Candidate Quality 보고서 (EXP-17~23)** |
-| 5 | [current/v0.5.4/](current/v0.5.4/RAG_V0_5_4_FINAL_REPORT.md) | **직전 v0.5.4 Evidence Quality Upgrade 보고서 (EXP-09~16)** |
-| 6 | [current/v0.5.3/](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) | **v0.5.3 Advanced Retrieval 1·2단계 및 EXP-08 결과 보고서** |
-| 7 | [handoff/](handoff/rag-agent-handoff.md) | **T5 Agent 연동 인계 자료** (계약, 안전 경계, Preview/Fast Handoff) |
+| 1 | [CURRENT.md](CURRENT.md) | **현재 상태 요약** — 최신 기준 SHA, v0.5.6/v0.5.5/v0.5.4/v0.5.3 실측 결과, 누적 API 비용, 미해결 항목 |
+| 2 | [CHANGELOG.md](CHANGELOG.md) | **버전별 패치노트** — `v0.2`부터 `v0.5.6`까지 변경·검증·결정 이력 |
+| 3 | [ROADMAP.md](ROADMAP.md) | **개발 로드맵** — 외부 GP 블라인드 평가 및 프로덕션 모듈화 계획 |
+| 4 | [current/v0.5.6/](current/v0.5.6/RAG_V0_5_6_FINAL_REPORT.md) | **최신 v0.5.6 Local Context-Aware Retrieval 보고서 (EXP-24~31)** |
+| 5 | [current/v0.5.5/](current/v0.5.5/RAG_V0_5_5_FINAL_REPORT.md) | **직전 v0.5.5 Multilingual Retrieval 보고서 (EXP-17~23)** |
+| 6 | [current/v0.5.4/](current/v0.5.4/RAG_V0_5_4_FINAL_REPORT.md) | **v0.5.4 Evidence Quality Upgrade 보고서 (EXP-09~16)** |
+| 7 | [current/v0.5.3/](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) | **v0.5.3 Advanced Retrieval 1·2단계 및 EXP-08 결과 보고서** |
+| 8 | [handoff/](handoff/rag-agent-handoff.md) | **T5 Agent 연동 인계 자료** (계약, 안전 경계, Preview/Fast Handoff) |
 
 ---
 
 ## 2. 문서 구조 및 아카이브 매핑
 
-### 현재 활성 연구 (`current/v0.5.5/`)
+### 현재 활성 연구 (`current/v0.5.6/`)
+- [RAG_V0_5_6_RESEARCH_PLAN.md](current/v0.5.6/RAG_V0_5_6_RESEARCH_PLAN.md) — v0.5.6 결합 연구 계획, 경계 및 도전 목표
+- [EXP24_BASELINE_CONTRACT.md](current/v0.5.6/EXP24_BASELINE_CONTRACT.md) — EXP-24 4대 기준선 100% 재현 및 원문 위치+스팬 공통 평가 규격
+- [EXP25_PARENT_CHILD_LOCAL.md](current/v0.5.6/EXP25_PARENT_CHILD_LOCAL.md) — EXP-25 Parent-Child(`400/80→≤750`) + 로컬 ONNX 통합(`>800자=0%`)
+- [EXP26_ABLATION_STUDY.md](current/v0.5.6/EXP26_ABLATION_STUDY.md) — EXP-26 고정 `w=1:1, K=10` 5-Arm 통제 Ablation & 기여도 분해
+- [EXP27_REGRESSION_RECOVERY.md](current/v0.5.6/EXP27_REGRESSION_RECOVERY.md) — EXP-27 `CM-15`/`NS09-A`·`CAL-06` 회귀 복구 및 실패 10건 전수 분석
+- [EXP28_CHUNK_OPTIMIZATION.md](current/v0.5.6/EXP28_CHUNK_OPTIMIZATION.md) — EXP-28 `300/60`, `400/80`, `500/100` 청크 크기 비교(`400/80` 유지)
+- [EXP29_RESOURCE_BENCHMARK.md](current/v0.5.6/EXP29_RESOURCE_BENCHMARK.md) — EXP-29 독립 서브프로세스 기반 `BGE-M3` vs `Arctic` `VmHWM`/지연 실측
+- [EXP30_SAFETY_EVIDENCE_REGRESSION.md](current/v0.5.6/EXP30_SAFETY_EVIDENCE_REGRESSION.md) — EXP-30 OOS `11/11`, EXP-11 `20/20`·`0/16`, 인용·보수적 실패 상태 회귀 검증
+- [EXP31_FROZEN_INDEPENDENT_EVAL.md](current/v0.5.6/EXP31_FROZEN_INDEPENDENT_EVAL.md) — EXP-31 후보 매니페스트 동결 및 외부 GP 블라인드 평가(`READY / NOT RUN`)
+- [RAG_V0_5_6_FINAL_REPORT.md](current/v0.5.6/RAG_V0_5_6_FINAL_REPORT.md) — v0.5.6 최종 종합 판정 보고서
+
+### 직전 연구 (`current/v0.5.5/`)
 - [RAG_V0_5_5_RESEARCH_PLAN.md](current/v0.5.5/RAG_V0_5_5_RESEARCH_PLAN.md) — v0.5.5 다국어 검색·후보 품질 연구 계획 및 사전 목표·경계
 - [EXP17_BASELINE_REPRODUCTION.md](current/v0.5.5/EXP17_BASELINE_REPRODUCTION.md) — EXP-17 v2.2 기준선 5대 지표 100% 재현 게이트
 - [EXP18_QUERY_NORMALIZATION.md](current/v0.5.5/EXP18_QUERY_NORMALIZATION.md) — EXP-18 임상 질의 정규화 및 출처 추적 한영 매핑(`CM-01~23`)

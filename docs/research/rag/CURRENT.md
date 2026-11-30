@@ -2,7 +2,7 @@
 
 > 마지막 갱신: **2026-11-30 KST**  
 > 대상 저장소: `HJ-GJ/NutriSight` (개인 Fork) · 공식 Upstream: `AI-SMTP/NutriSight`  
-> 활성 연구 브랜치: `exp/rag-v0-5-5-multilingual-retrieval` (기준: `exp/rag-v0-5-4-evidence-quality@d2e613a`)
+> 활성 연구 브랜치: `exp/rag-v0-5-6-local-context-retrieval` (기준: `exp/rag-v0-5-5-multilingual-retrieval@bb43143`)
 
 ---
 
@@ -12,9 +12,23 @@
 | --- | --- | --- |
 | 공식 Upstream `develop` | `4fdfedba` (`4fdfedba097e341dced405902c033107fc712251`) | PR #44 (T5 Agent 기본 구조) 반영 기준 |
 | v0.5.2.1 T5 호환 브랜치 | `sync/rag-v0-5-2-1-t5` (`444a994`) | PR #44 무충돌 병합 및 호환성 검증 완료 |
-| v0.5.4 마감 기준 SHA | `d2e613a` (`d2e613a7480358b6b89ffc56aecb3157cab7a6e6`) | EXP-09~16 무비용 연구 마감 커밋 |
+| v0.5.5 마감 기준 SHA | `bb43143` (`bb431433ea2265e7876c3b03a45ee76d8a01b9ed`) | EXP-17~23 무비용 연구 마감 커밋 |
 | 프로덕션 코퍼스 (활성 색인) | 4종 승인 가이드라인, `v2.2` (`900/180`, 1,159청크) | 기존 `var/chroma_guidelines`, `var/eval_chroma_final` 미변경 보존 |
-| v0.5.3 / v0.5.5 격리 실험 경로 | `var/exp_v053/*`, `var/exp_v055/embeddings/*` | 로컬 격리 디렉터리, Git 미추적 |
+| v0.5.3 / v0.5.5 / v0.5.6 격리 경로 | `var/exp_v053/*`, `var/exp_v055/*`, `var/exp_v056/*` | 로컬 격리 디렉터리, Git 미추적 |
+
+---
+
+## 1.1 v0.5.6 Local Context-Aware Retrieval Upgrade 핵심 결과 (실측, 추가 API 비용 `$0`)
+
+상세 보고서: [RAG_V0_5_6_FINAL_REPORT.md](current/v0.5.6/RAG_V0_5_6_FINAL_REPORT.md)
+
+- **EXP-24 [P0] 기준선 100% 재현 + 공통 평가 규격 (`PASS`)**: `v2.2 Hybrid (13/17/18)`, `BGE-M3 P4a (17/17/20, Doc 27/27)`, `BGE-M3 P3 (17/18/21)`, `Arctic P4a (16/17/19)` 4대 기준선 모두 `legacy_v22 == unified_span_loc` 불일치 **`0건`**(`40`그룹 투영 공백 `0건`).
+- **EXP-25/26 [P0] Parent-Child × 로컬 ONNX × `v0.5.6` 정규화 (`PASS`)**:
+  - 동결 후보 **`bge_m3_int8__D_pc_plus_norm_cross`** (`Child 400/80 → Parent ≤750`, `w=1:1, K=10`): **`Exact@3 = 18/27 (66.7%)`** *(목표 `>=20`: **`MISS`**)*, **`Exact@5 = 22/27 (81.5%)`** *(`MET`)*, **`Cand@10 = 23/27 (85.2%)`** *(`CandMiss = 4 <= 4`, `MET`)*, `Doc Hit@3 = 26/27`, `MRR = 0.7343`, **`800자 초과 = 0/81 (0.0%)`** *(`MET`)*.
+  - 통제 Ablation 관찰: `v2.2 + Norm cross`는 `Exact@3 = 20/27`이지만 `>800자 = 53.1%`·`CandMiss = 7`; `PC + Norm cross`가 후보 재현율(`+3`)·`Exact@5 (+2)`·절단 `0%`를 달성. 질의 분해(`Arm E`)는 고지연(`P95 831.61ms`)으로 기각.
+- **EXP-27 [P0] 회귀 복구 (`PASS`)**: `CM-15a/b` 분리로 **`NS09-A` 완전 복구**(`BM25` & `BGE PC` 모두 `True`), `CM-20/22/24/25` 일반화 보완으로 **`CAL-06` 양 모델(`BGE`/`Arctic`) Top-3 복구**, v0.5.5 실패 10건 전수 추적.
+- **EXP-28/29 [P1] 청크 크기 & 독립 자원 실측 (`PASS`)**: `Arctic` `300/60(15/27)`·`400/80(16/27)`·`500/100(16/27, MRR 0.614)` 비교 후 **`400/80` 유지**. 독립 서브프로세스 `VmHWM` 실측: `BGE-M3` **`1,169.07 MiB`**(`Warm P95 403.94ms`) vs `Arctic` **`862.68 MiB`**(`Warm P95 236.02ms`).
+- **EXP-30/31 [P0] 안전 회귀 & 후보 동결**: OOS `11/11`*(개발셋 동결 임계치 `0.5505`)*, EXP-11 위험 `20/20`·과차단 `0/16`, 수치/부정 `27/27`, `EvidenceRef`, `requires_clinical_review=True`, `NO_EVIDENCE` 전수 통과. 동결 매니페스트(`digest: 190a08fe...`, `vector_cache_sha256: 6a076d4e...`) 작성 완료, **외부 GP 평가는 `READY / NOT RUN`**.
 
 ---
 
