@@ -4,6 +4,14 @@
 
 ---
 
+## v0.5.5 (2026-11-30 — Multilingual Retrieval & Candidate Quality Upgrade, 추가 API 비용 `$0`)
+- **EXP-17 [P0] 기준선 재현 (`PASS`)**: v2.2 Hybrid(`w=1:1, K=10`) `Exact@3 = 13/27 (48.1%)`, `Exact@5 = 17/27 (63.0%)`, `Cand@10 = 18/27 (66.7%)`, `CandMiss = 9`, `RankMiss = 5` 100% 재현.
+- **EXP-18 [P0] 질의 정규화·개념 매핑**: Group C(`23종` 출처 추적 매핑 + 표면 정규화)로 BM25 `Cand@10` `59.3% → 70.4%`, Fixed-Dense Hybrid `74.1%` (`27/27` 조건 보존, `NS09-A` 1건 회귀로 `CM-15` 정제 필요 → 조건부 채택).
+- **EXP-19 [P0] 통제 질의 분해**: `12` 복합 / `15` 단일 보존. BM25 단독·고정 Dense 기각(`Exact@3 -3.7%p`), 로컬 Dense 결합(`P5/P6`)은 `한영 Exact@3 = 7/14` 달성 대비 `P95 = 594.50ms`로 고지연 조건부 보류.
+- **EXP-20/21 [P1] 로컬 ONNX 다국어 임베딩 & 32구성 그리드**: 외부 API 전송 없이 `bge_m3_int8`(`Xenova/bge-m3`, MIT) `P4a_normC_rrf_10_10_K10`에서 **`Exact@3 = 17/27 (63.0%, +14.8%p)`**, **`Doc Hit@3 = 27/27 (100%)`**, **`Source-Pos@3 = 24/27 (88.9%)`** 달성 (`P3`: `Cand@10 = 21/27 (77.8%)`, `CandMiss = 6`; `Exact@5 18/27 < 20/27`, `Cand@10 21/27 < 22/27`, `CandMiss 6 > <=5`는 `900/180` 한계로 목표 미달 솔직 보고). `arctic_m_v20_int8`은 `16/27 (59.3%)`·`P95 139.93ms`·OOS 마진 `0.1960`으로 경량 대안 확보, `BAAI/bge-m3 FP32` `BLOCKED`, `e5_base_int8` AVX512-VNNI 열화로 기각.
+- **EXP-22/23 [P0] 안전 회귀 & 블라인드 프로토콜**: `11/11` OOS + `20/20` 위험 + `0/16` 정상 + `EvidenceRef` 역추적 + `requires_clinical_review=True` 전수 `PASS`; EXP-23 드라이런 `PASS` 및 **외부 GP 블라인드 평가 `NOT RUN`**.
+  - 상세: [RAG_V0_5_5_FINAL_REPORT.md](current/v0.5.5/RAG_V0_5_5_FINAL_REPORT.md)
+
 ## v0.5.4 (2026-11-30 — Evidence Quality Upgrade 독립 연구, 추가 API 비용 `$0`)
 - **EXP-09 [P0] 실패 원인 전수 분석**: 기존 27문항 `Exact@3 = 13/27 (48.1%)`, `Exact@5 = 17/27 (63.0%)`, `Cand@10 = 18/27 (66.7%)` 재현 및 실패 14건(Candidate Miss `9` + Ranking Miss `5`)의 8대 원인 집계 완료.
 - **EXP-10 [P0] 근거 무결성 감사 (Issue #23)**: `(doc_id, section)` 유일성(중복 `0건`), 청크 말미 권고 오귀속 차단(`None`), 미존재 참조 거절(`PASS`) 및 역조회 성공 vs 주장 충실도 분리 검증.

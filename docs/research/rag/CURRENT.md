@@ -2,7 +2,7 @@
 
 > 마지막 갱신: **2026-11-30 KST**  
 > 대상 저장소: `HJ-GJ/NutriSight` (개인 Fork) · 공식 Upstream: `AI-SMTP/NutriSight`  
-> 활성 연구 브랜치: `exp/rag-v0-5-4-evidence-quality` (기준: `exp/rag-v0-5-3-advanced-retrieval@6a6f6d4`)
+> 활성 연구 브랜치: `exp/rag-v0-5-5-multilingual-retrieval` (기준: `exp/rag-v0-5-4-evidence-quality@d2e613a`)
 
 ---
 
@@ -12,9 +12,26 @@
 | --- | --- | --- |
 | 공식 Upstream `develop` | `4fdfedba` (`4fdfedba097e341dced405902c033107fc712251`) | PR #44 (T5 Agent 기본 구조) 반영 기준 |
 | v0.5.2.1 T5 호환 브랜치 | `sync/rag-v0-5-2-1-t5` (`444a994`) | PR #44 무충돌 병합 및 호환성 검증 완료 |
-| v0.5.3 마감 기준 SHA | `6a6f6d4` (`6a6f6d4dd8b14a7fffd00566379e1ccbbfc0e58e`) | EXP-08 및 문서 허브 마감 커밋 |
+| v0.5.4 마감 기준 SHA | `d2e613a` (`d2e613a7480358b6b89ffc56aecb3157cab7a6e6`) | EXP-09~16 무비용 연구 마감 커밋 |
 | 프로덕션 코퍼스 (활성 색인) | 4종 승인 가이드라인, `v2.2` (`900/180`, 1,159청크) | 기존 `var/chroma_guidelines`, `var/eval_chroma_final` 미변경 보존 |
-| v0.5.3 격리 실험 색인 | `var/exp_v053/{exp02a_750, exp02b_structured_750, exp03_parent_child}` | 로컬 격리 디렉터리, Git 미추적 |
+| v0.5.3 / v0.5.5 격리 실험 경로 | `var/exp_v053/*`, `var/exp_v055/embeddings/*` | 로컬 격리 디렉터리, Git 미추적 |
+
+---
+
+## 1.2 v0.5.5 Multilingual Retrieval & Candidate Quality 핵심 결과 (실측, 추가 API 비용 `$0`)
+
+상세 보고서: [RAG_V0_5_5_FINAL_REPORT.md](current/v0.5.5/RAG_V0_5_5_FINAL_REPORT.md)
+
+- **EXP-17 [P0] 기준선 100% 재현 (`PASS`)**: v2.2 Hybrid(`w=1:1, K=10`) `Exact@3 = 13/27 (48.1%)`, `Exact@5 = 17/27 (63.0%)`, `Cand@10 = 18/27 (66.7%)`, `CandMiss = 9`, `RankMiss = 5`.
+- **EXP-18 [P0] 임상 질의 정규화 (A/B/C)**: BM25 `Cand@10` `59.3% → 70.4%` (`CandMiss 11→8`), Fixed-Dense Hybrid `Cand@10 = 74.1%`, `Exact@5 = 66.7%`, 수치·부정 `27/27` 보존 (단 `CM-15`로 `NS09-A` Top-3 1건 회귀 → 조건부 채택).
+- **EXP-19 [P0] 통제 질의 분해 (`12` 분해 / `15` 유지)**: BM25·고정 Dense 캐시에서는 기각(`Exact@3 -3.7%p`), 로컬 Dense `P5/P6` 결합 시 한영 `Exact@3 = 7/14` 달성 대비 `P95 = 594.50ms`로 고지연 조건부 보류.
+- **EXP-20/21 [P1] 로컬 다국어 ONNX INT8 & 그리드 (32구성 전수)**:
+  - **`bge_m3_int8` (`Xenova/bge-m3`, MIT) `P4a_normC_rrf_10_10_K10`**: **`Exact@3 = 17/27 (63.0%)`** *(사전 목표 `>=17/27` MET, `+14.8%p`)*, **`Doc Hit@3 = 27/27 (100%)`**, **`Source-Pos@3 = 24/27 (88.9%)`**, `MRR@10 = 0.6864`, `P95 = 218.73ms`.
+  - **`bge_m3_int8` `P3_rrf_10_15_K20`**: **`Exact@3 = 17/27 (63.0%)`**, `Exact@5 = 18/27 (66.7%)`, **`Cand@10 = 21/27 (77.8%)`** (`CandMiss = 6`).
+  - **`arctic_m_v20_int8` (`Apache-2.0`) `P4a`**: `Exact@3 = 16/27 (59.3%)`, `P95 = 139.93ms`, OOS 마진 **`0.1960`** (경량 대안). `BAAI/bge-m3 (FP32 2.27GB)` CPU 한계 `BLOCKED`, `e5_base_int8` `avx512_vnni` 열화 기각.
+  - **목표 미달 정직 보고 (`900/180` 고정 환경)**: `Exact@5 18/27` (목표 `20/27`), `Cand@10 21/27` (목표 `22/27`), `CandMiss 6` (목표 `<=5`) — v0.5.6에서 `Parent-Child 400/80→750` 결합 가설로 검증 예정.
+- **EXP-22 [P0] 안전·근거 회귀 (`PASS`)**: OOS `11/11`, EXP-11 위험 `20/20`, 정상 과차단 `0/16`, `EvidenceRef` 역추적/위조거절/`trailing rec` 차단/`requires_clinical_review=True` 전수 유지.
+- **EXP-23 [P0] 독립 블라인드 프로토콜**: 라벨 분리·동결 드라이런 `PASS` (`dataset_sha256: 2111e801...`), **외부 GP 블라인드 평가 `NOT RUN`** (평가셋 미제공).
 
 ---
 
@@ -66,7 +83,7 @@
 | 승인 예산 상한 | **`$0.500000`** |
 | 누적 API 호출 수 | **`118 calls`** (v0.5.3 2단계 106건 + EXP-08 12건 실측) |
 | 누적 입력 토큰 | **`1,696,786 prompt_tokens`** |
-| **누적 실사용 비용** | **`$0.220582`** (이번 EXP-08 `+ $0.000093`) |
+| **누적 실사용 비용** | **`$0.220582`** (v0.5.3 EXP-08까지 실측 · v0.5.4/v0.5.5 추가 `$0.000000`) |
 | **잔여 승인 예산** | **`$0.279418`** |
 
 > 예산 가드 강화: [`BudgetState.from_jsonl()`](../../../backend/scripts/run_v053_experiments.py)을 통해 재실행 시 기존 JSONL 누적치(`$0.220582`)를 자동 복원하므로, 재실행으로 예산이 `$0`으로 초기화되지 않습니다.
@@ -77,17 +94,19 @@
 
 | 항목 | 상태 | 상세 및 책임 경계 |
 | --- | --- | --- |
-| **EXP-08 마감 비교 평가** | **완료 (조건부 채택 · 발표 후 v0.5.4 보류)** | [EXP-08 결과 보고서](current/v0.5.3/RAG_V0_5_3_EXP08_BLIND_RESULTS_2026-11-29.md) 참고. 11/30 발표는 기존 Large v2.2 유지, 발표 후 외부 GP 블라인드 재검증 및 v0.5.4 승격 검토. |
+| **EXP-08 마감 비교 평가** | **완료 (조건부 채택 · 발표 후 승격 대기)** | [EXP-08 결과 보고서](current/v0.5.3/RAG_V0_5_3_EXP08_BLIND_RESULTS_2026-11-29.md) 참고. 11/30 발표는 기존 Large v2.2 유지, 발표 후 외부 GP 블라인드 재검증 및 프로덕션 승격 검토. |
+| **EXP-23 외부 GP 블라인드셋 실행** | **`NOT RUN` (드라이런 `PASS`)** | [EXP-23 프로토콜](current/v0.5.5/EXP23_INDEPENDENT_EVAL_PROTOCOL.md) 구축 완료. GP 블라인드 평가셋 수령 시 사후 수정 없이 실행 예정. |
 | **T5 `requires_clinical_review` 플래그 충돌** | **팀 합의 대기 (미수정)** | `tests/agent/test_tools.py:318`은 `FOUND` 시 `requires_clinical_review=False` 기대 vs v0.5.2 Issue #30 정책은 고위험/일반 근거 반환 시 `True` 기본값. 팀 합의 전 T5 코드 임의 수정 금지. |
 | **SQLite Checkpointer 타임아웃 2건** | **외부 기존 이슈 (순수 develop 재현 확인)** | `tests/agent/test_history.py` (`sqlite_async`/`sqlite_sync`) — 순수 `upstream/develop@4fdfedb` 단독 worktree에서도 동일 2건 타임아웃(`205.06s`) 확인. |
 | **Issue #32 Lock 테스트 간헐 타임아웃** | **외부 기존 이슈 (모니터링)** | `tests/api/test_recommendation_writes.py::test_shutdown_waits_running_patch_before_releasing_lock` 간헐 타임아웃. |
-| **Issue #21 / #22** | **설계 완료 · 팀 합의 대기** | #21(카드 저장 시 `verify_evidence_refs` 검증 연동), #22(`Settings`/`var_dir` 경로 통일) — v0.5.4 통합 시 팀 합의 후 반영. |
+| **Issue #21 / #22** | **설계 완료 · 팀 합의 대기** | #21(카드 저장 시 `verify_evidence_refs` 검증 연동), #22(`Settings`/`var_dir` 경로 통일) — 후속 통합 시 팀 합의 후 반영. |
 | **Issue #41 (보안 취약점)** | **완화 및 추적 중** | 완전 종결 아님. 업스트림 의존성 패치 및 팀 보안 정책과 연계해 지속 추적. |
-| **Issue #23 구 Chroma 색인 보호** | **가드 적용 · v0.5.4 재색인 예정** | `R34` stale 색인 인용 차단 가드 적용 완료. 정식 프로덕션 재색인은 발표 이후 v0.5.4에서 `SECTION_ID_VERSION` 갱신과 함께 수행. |
+| **Issue #23 구 Chroma 색인 보호** | **가드 적용 · 정식 재색인 예정** | `R34` stale 색인 인용 차단 가드 적용 완료. 정식 프로덕션 재색인은 발표 이후 `SECTION_ID_VERSION` 갱신과 함께 수행. |
 
 ---
 
 ## 5. 다음 게이트
 
-1. **11/30 발표 시연**: 기존 **Large v2.2 Hybrid RAG** 기준선으로 T5 Agent 연동 및 E2E 시연 안정화 집중.
-2. **발표 이후**: 외부 GP 블라인드셋 재검증 및 팀 합의 완료 후 **v0.5.4 실제 RAG 모듈 구현** 착수 ([`ROADMAP.md`](ROADMAP.md) 참고).
+1. **11/30 발표 시연**: 기존 **Large v2.2 Hybrid RAG** 기준선 및 T5 Agent 연동 불변 보존.
+2. **v0.5.6 결합 실험 (`$0`)**: v0.5.3/v0.5.4 `Parent-Child (400/80→≤750)`과 v0.5.5 `bge_m3_int8` (`P4a`/`P3`) 결합, `CM-15` 스코핑 정제, `CAL-06` 한영 매칭 검증.
+3. **외부 GP 블라인드 검증 & 모듈 승격**: EXP-23 실행 및 팀 합의(#21, #22, T5 플래그) 완료 후 실제 `app/recommender/` 모듈 반영 ([`ROADMAP.md`](ROADMAP.md) 참고).

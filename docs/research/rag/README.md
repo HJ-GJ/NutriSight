@@ -1,7 +1,7 @@
 # NutriSight RAG — 버전별 문서 허브
 
 > 정리일: **2026-11-30 KST** · 기준 저장소: `HJ-GJ/NutriSight` (Upstream `AI-SMTP/NutriSight@4fdfedb`)  
-> 작업 브랜치: `exp/rag-v0-5-4-evidence-quality`
+> 작업 브랜치: `exp/rag-v0-5-5-multilingual-retrieval` (기준: `exp/rag-v0-5-4-evidence-quality@d2e613a`)
 
 본 디렉터리는 NutriSight RAG(T2)의 현재 상태, 버전별 패치노트, 로드맵, 실험 계획·결과, T5 Agent 인계 문서 및 과거 아카이브를 **단일 진입점**으로 관리합니다.  
 원문 출처 메타데이터([`docs/research/rag-sources/`](../rag-sources/README.md)) 및 팀 공용 문서([`docs/research/README.md`](../README.md))는 기존 경로를 그대로 유지합니다.
@@ -12,18 +12,30 @@
 
 | 순서 | 문서 | 용도 |
 | --- | --- | --- |
-| 1 | [CURRENT.md](CURRENT.md) | **현재 상태 요약** — 최신 기준 SHA, v0.5.4/v0.5.3 실측 결과, 누적 API 비용, 미해결 항목, 다음 게이트 |
-| 2 | [CHANGELOG.md](CHANGELOG.md) | **버전별 패치노트** — `v0.2`부터 `v0.5.4`까지 변경·검증·결정 이력 |
-| 3 | [ROADMAP.md](ROADMAP.md) | **개발 로드맵** — EXP-08 블라인드 평가 및 **v0.5.4+ 실제 RAG 모듈 구현 계획** |
-| 4 | [current/v0.5.4/](current/v0.5.4/RAG_V0_5_4_FINAL_REPORT.md) | **최신 v0.5.4 Evidence Quality Upgrade 보고서 (EXP-09~16)** |
-| 5 | [current/v0.5.3/](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) | **v0.5.3 Advanced Retrieval 1·2단계 및 EXP-08 결과 보고서** |
-| 6 | [handoff/](handoff/rag-agent-handoff.md) | **T5 Agent 연동 인계 자료** (계약, 안전 경계, Preview/Fast Handoff) |
+| 1 | [CURRENT.md](CURRENT.md) | **현재 상태 요약** — 최신 기준 SHA, v0.5.5/v0.5.4/v0.5.3 실측 결과, 누적 API 비용, 미해결 항목, 다음 게이트 |
+| 2 | [CHANGELOG.md](CHANGELOG.md) | **버전별 패치노트** — `v0.2`부터 `v0.5.5`까지 변경·검증·결정 이력 |
+| 3 | [ROADMAP.md](ROADMAP.md) | **개발 로드맵** — 외부 GP 블라인드 평가 및 **v0.5.6+ 실제 RAG 모듈 구현 계획** |
+| 4 | [current/v0.5.5/](current/v0.5.5/RAG_V0_5_5_FINAL_REPORT.md) | **최신 v0.5.5 Multilingual Retrieval & Candidate Quality 보고서 (EXP-17~23)** |
+| 5 | [current/v0.5.4/](current/v0.5.4/RAG_V0_5_4_FINAL_REPORT.md) | **직전 v0.5.4 Evidence Quality Upgrade 보고서 (EXP-09~16)** |
+| 6 | [current/v0.5.3/](current/v0.5.3/RAG_V0_5_3_STAGE2_PAID_RESULTS_2026-11-28.md) | **v0.5.3 Advanced Retrieval 1·2단계 및 EXP-08 결과 보고서** |
+| 7 | [handoff/](handoff/rag-agent-handoff.md) | **T5 Agent 연동 인계 자료** (계약, 안전 경계, Preview/Fast Handoff) |
 
 ---
 
 ## 2. 문서 구조 및 아카이브 매핑
 
-### 현재 활성 연구 (`current/v0.5.4/`)
+### 현재 활성 연구 (`current/v0.5.5/`)
+- [RAG_V0_5_5_RESEARCH_PLAN.md](current/v0.5.5/RAG_V0_5_5_RESEARCH_PLAN.md) — v0.5.5 다국어 검색·후보 품질 연구 계획 및 사전 목표·경계
+- [EXP17_BASELINE_REPRODUCTION.md](current/v0.5.5/EXP17_BASELINE_REPRODUCTION.md) — EXP-17 v2.2 기준선 5대 지표 100% 재현 게이트
+- [EXP18_QUERY_NORMALIZATION.md](current/v0.5.5/EXP18_QUERY_NORMALIZATION.md) — EXP-18 임상 질의 정규화 및 출처 추적 한영 매핑(`CM-01~23`)
+- [EXP19_QUERY_DECOMPOSITION.md](current/v0.5.5/EXP19_QUERY_DECOMPOSITION.md) — EXP-19 통제 질의 분해(BM25 기각 vs 로컬 Dense `P5/P6` 고지연 트레이드오프)
+- [EXP20_LOCAL_EMBEDDING_BENCHMARK.md](current/v0.5.5/EXP20_LOCAL_EMBEDDING_BENCHMARK.md) — EXP-20 `$0` 로컬 ONNX 다국어 임베딩 4종 실측 및 OOS 임계치 캘리브레이션
+- [EXP21_CANDIDATE_OPTIMIZATION.md](current/v0.5.5/EXP21_CANDIDATE_OPTIMIZATION.md) — EXP-21 4모델 × 8구성 사전 고정 그리드 전수 비교(`bge_m3_int8 P4a/P3 Exact@3 17/27`)
+- [EXP22_SAFETY_REGRESSION.md](current/v0.5.5/EXP22_SAFETY_REGRESSION.md) — EXP-22 안전 가드(`11/11`, `20/20`, `0/16`) 및 근거 역추적 무회귀 검증
+- [EXP23_INDEPENDENT_EVAL_PROTOCOL.md](current/v0.5.5/EXP23_INDEPENDENT_EVAL_PROTOCOL.md) — EXP-23 외부 GP 블라인드 평가 프로토콜 및 드라이런(`외부 평가 NOT RUN`)
+- [RAG_V0_5_5_FINAL_REPORT.md](current/v0.5.5/RAG_V0_5_5_FINAL_REPORT.md) — v0.5.5 최종 종합 판정 보고서 및 v0.5.6 로드맵
+
+### 직전 연구 (`current/v0.5.4/`)
 - [RAG_V0_5_4_RESEARCH_PLAN.md](current/v0.5.4/RAG_V0_5_4_RESEARCH_PLAN.md) — v0.5.4 Evidence Quality Upgrade 연구 계획 및 라이선스·예산 경계
 - [EXP09_FAILURE_ANALYSIS.md](current/v0.5.4/EXP09_FAILURE_ANALYSIS.md) — EXP-09 기존 27문항 전수 실패 원인 분석표 및 우선순위
 - [EXP10_EVIDENCE_INTEGRITY.md](current/v0.5.4/EXP10_EVIDENCE_INTEGRITY.md) — EXP-10 근거 무결성 감사 (Issue #23, 유일성·오귀속·역조회 vs 충실도 분리)
