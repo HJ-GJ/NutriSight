@@ -465,7 +465,7 @@ erDiagram
 | `title` · `detail` | 화면에 보이는 제목과 설명 |
 | `duration_days` · `review_date` | 기간과 재평가 날짜. 해당 없으면 `null` |
 | `added_by` | 항목을 만든 주체: `agent`(에이전트 추천) / `doctor`(의사가 직접 추가) |
-| `evidence` | 근거 문서 ID와 절. 가이드라인 검색 결과의 `doc_id`·`section`과 같다. 의사가 추가한 항목은 빈 배열일 수 있다. |
+| `evidence` | 근거 문서 ID와 절. 가이드라인 검색 결과의 `doc_id`·`section`과 같으며 `EvidenceResolver` 역조회 계약을 통해 `local_hybrid` Parent-Child 및 v2.2 색인과 동일 스키마로 호환된다. 의사가 추가한 항목은 빈 배열일 수 있다. |
 
 **의사의 항목 추가·수정 (결정)**: 의사는 추천 카드에서 처방 유형을 골라 항목을 직접 기록해 추가할 수 있고, 에이전트가 만든 항목의 제목·설명·기간·재평가일도 고칠 수 있다. 의사가 추가한 항목은 `added_by = "doctor"`, 카드를 고치면 `last_modified_by = "doctor"`가 된다. 확정은 지금처럼 의사가 항목을 골라서 한다. 에이전트는 다음 대화에서 고쳐진 카드를 읽는다.
 

@@ -93,7 +93,7 @@ frontend (실제) → api/ 라우터 (실제) → services/ · IntakeEstimator �
 | 데이터 접근 | 처음부터 SQLite와 시드(`data/seed/demo_seed.json`) | — |
 
 - 더미에도 **지연(2~5초)과 실패 경우**를 넣는다. 처리 상태 화면(④)과 실패 처리 화면을 더미 단계에서 확인하기 위함이다.
-- 구현 선택은 설정값으로 바꾼다. 예: `INTAKE_ADAPTER=fake|<vlm 이름>`, `GUIDELINE_SEARCH=fake|bm25|chroma|hybrid|hybrid_rerank`, `AGENT=fake|real`(`real`은 `ANTHROPIC_API_KEY`가 필요하고, 모델·effort·시간 제한은 `AGENT_MODEL`·`AGENT_EFFORT`·`AGENT_TURN_TIMEOUT_S` 등으로 정한다. 상세는 `docs/specs/backend-contracts.md`). 시연 중 실제 연동이 실패하면 더미로 되돌려 흐름을 보여줄 수 있다.
+- 구현 선택은 설정값으로 바꾼다. 예: `INTAKE_ADAPTER=fake|<vlm 이름>`, `GUIDELINE_SEARCH=fake|bm25|chroma|hybrid|hybrid_rerank|local_hybrid`, `AGENT=fake|real`(`real`은 `ANTHROPIC_API_KEY`가 필요하고, 모델·effort·시간 제한은 `AGENT_MODEL`·`AGENT_EFFORT`·`AGENT_TURN_TIMEOUT_S` 등으로 정한다. 상세는 `docs/specs/backend-contracts.md` 및 `docs/specs/guideline-search.md`). 시연 중 실제 연동이 실패하면 더미(`fake` 또는 `bm25`/`hybrid`)로 되돌려 흐름을 보여줄 수 있다.
 
 ## 4. 병행 트랙과 계약
 

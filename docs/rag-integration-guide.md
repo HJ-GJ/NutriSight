@@ -102,7 +102,8 @@ RAG_HYBRID_RRF_K=60
 | `hybrid` | 필요 | 필요 | 필요 | 주력 제안 |
 | `bm25` | 필요 | 불필요 | 불필요 | 비상 제안. 비용 $0 |
 | `chroma` | 불필요 | 필요 | 필요 | 벡터 단독 확인용 |
-| `hybrid_rerank` | 필요 | 필요 | 필요 | 선택. 6절 모델 파일 필요 |
+| `hybrid_rerank` | 필요 | 필요 | 필요 | 선택. 6절 고정 SHA-256 모델 파일 검증 통과 시 기동(#31) |
+| `local_hybrid` | 필요 | 필요 (`var/local_guidelines`) | 불필요 | v0.5.6 로컬 통합 후보 (`bge_m3_int8` / `arctic_m_v20_int8`), 외부 임베딩 전송 0건 |
 | `fake` | 불필요 | 불필요 | 불필요 | 코드 기본값. 모의 인용 |
 
 ## 5. 색인 준비
@@ -221,8 +222,8 @@ uv run fastapi dev
 
 ## 12. 알려진 제한
 
-- **구 색인 인용 무결성(#23)**: 스냅샷은 `section_id_version=v2.0` 규칙으로 만들었다. 권고 번호 `R<n>` 오귀속을 고치는 파서 보강과 오래된 색인 차단 가드는 develop 미병합이다.
-- **800자 절단**: 청크가 900자까지라 에이전트 도구(`HIT_TEXT_MAX=800`)에서 뒷부분이 잘릴 수 있다.
-- **`hybrid`의 원문 필요**: `hybrid`는 안에서 `bm25`를 함께 만들기 때문에 색인만으로는 뜨지 않는다. 승인 원문 4종이 있어야 한다.
+- **구 색인(`nutrisight_guideline_chunks` v2.0 스냅샷) vs 신규 파서(#23)**: v2.2 스냅샷(`var/chroma_guidelines/`)은 과거 `section_id_version=v2.0` 규칙으로 만든 정적 아티팩트다. 본 브랜치 파서(`extract_verified_recommendation_no`)는 서두 200자+단일 고유 권고 규칙으로 후미 참조 `R<n>` 오귀속을 차단하며, `local_hybrid` 색인은 수정된 추출기로 독립 생성된다.
+- **800자 절단**: 청크가 900자(또는 Parent 750자)까지라 에이전트 도구(`HIT_TEXT_MAX=800`)에서 긴 구절은 뒷부분이 잘릴 수 있다.
+- **`hybrid`·`local_hybrid`의 원문 필요**: 두 하이브리드 모두 내부에서 BM25 코퍼스를 함께 구성하므로 승인 원문 4종(SHA-256 검증 통과)이 필요하다.
 - **비상 `bm25`의 범위 판별**: `bm25` 단독(또는 BM25로 떨어진 `hybrid`)에서는 범위 밖 질의를 정규식 가드만 막는다. 실험에서 BM25 단독의 범위 밖 거절률은 0%였다.
-- 그 밖의 제한과 열린 이슈(#21~#25)는 [가이드라인 검색 참조 문서](specs/guideline-search.md)의 제약사항에 있다.
+- **`local_hybrid` 통합 후보 안내**: 외부 임베딩 API 없이 동작하는 v0.5.6 `local_hybrid` 설치·모델 검증·색인·롤백 절차는 `backend/.env.example` 및 [v0.5.6 통합 준비 보고서](research/rag/current/v0.5.6/INTEGRATION_READINESS_REPORT.md)를 참고한다. 그 밖의 제한과 열린 이슈(#21~#25, #31, #41) 현황은 [가이드라인 검색 참조 문서](specs/guideline-search.md)에 있다.

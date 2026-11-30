@@ -231,9 +231,11 @@ def test_wiring_bm25_fails_closed_on_invalid_manifest_or_min_score(
     sources_dir, manifest_path = _write_bm25_fixture(tmp_path / "bad_score")
     monkeypatch.setenv("RAG_SOURCES_DIR", str(sources_dir))
     monkeypatch.setenv("RAG_MANIFEST_PATH", str(manifest_path))
+    from pydantic import ValidationError
+
     monkeypatch.setenv("RAG_BM25_MIN_SCORE", "not-a-float")
-    with pytest.raises(ConfigError, match="GUIDELINE_SEARCH=bm25 초기화 실패"):
-        create_app(Settings(_env_file=None, guideline_search="bm25"))
+    with pytest.raises(ValidationError, match="rag_bm25_min_score"):
+        Settings(_env_file=None, guideline_search="bm25")
 
     monkeypatch.delenv("RAG_BM25_MIN_SCORE", raising=False)
     monkeypatch.setenv("RAG_MANIFEST_PATH", str(tmp_path / "missing_manifest.json"))

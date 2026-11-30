@@ -61,7 +61,7 @@ class GuidelineSearch(Protocol):
 ```
 
 - 결과는 `limit`개 이하다. `limit < 1`이면 `ValueError`, 빈 질의나 관련 근거가 없으면 빈 tuple `()`이다.
-- 근거 역조회 `resolve_evidence(doc_id, section) -> GuidelineHit | None`은 계약(Protocol)에 없다. `Bm25GuidelineSearch`, `ChromaGuidelineSearch`(`version_id` 선택 인자), `HybridGuidelineSearch`, `RerankedGuidelineSearch`가 구현하고 `FakeGuidelineSearch`는 구현하지 않는다. 계약에 넣을지는 이슈 #21에서 다룬다.
+- 근거 역조회 `resolve_evidence(doc_id, section) -> GuidelineHit | None`는 `guideline_types.EvidenceResolver` 런타임 프로토콜로 분리해 정의했다(#21). `Bm25GuidelineSearch`, `ChromaGuidelineSearch`(`version_id` 선택 인자), `HybridGuidelineSearch`, `RerankedGuidelineSearch`, `LocalHybridGuidelineSearch`가 구현하고 `FakeGuidelineSearch`는 의도적으로 구현하지 않는다(모의 근거가 공식 근거로 표시되지 않도록 방지). 검색·추론 장애는 `GuidelineSearchError`로 명시적 전파한다.
 
 ### `GuidelineHit` → `EvidenceRef`
 
@@ -113,7 +113,16 @@ backend/var/chroma_guidelines/            # DEFAULT_CHROMA_DIR, RAG_CHROMA_DIR�
 
 ### 환경 변수
 
-`wiring.py`의 `_read_rag_env`가 프로세스 환경 변수를 먼저 보고, 없으면 `backend/.env`에서 읽는다. `Settings`로 옮기는 일은 이슈 #22에서 다룬다.
+모든 RAG 설정(`RAG_*` 및 `GUIDELINE_SEARCH`)은 Pydantic `Settings`(`app/config.py`)와 `rag_paths(settings)`로 통합 관리한다(#22). 과거 `wiring.py`의 `_read_rag_env` / `dotenv_values` 이중 로더는 제거해 `tests/conftest.py`의 `disable_dotenv()`가 모든 RAG 설정을 일관되게 격리한다. `hybrid`·`chroma`·`hybrid_rerank` 기동 시 `OPENAI_API_KEY`가 없으면 `ConfigError`로 중단된다(#21).
+
+신규 v0.5.6 선택형 로컬 모드 `local_hybrid` 설정:
+
+- `GUIDELINE_SEARCH=local_hybrid` (기본값 `fake` 불변)
+- `RAG_LOCAL_EMBEDDING_MODEL=bge_m3_int8` (`bge_m3_int8` 고정밀 기본 | `arctic_m_v20_int8` 경량)
+- `RAG_LOCAL_INDEX_DIR=var/local_guidelines` (`var_dir / "local_guidelines"` 기본, Chroma와 독립)
+- `RAG_LOCAL_MODELS_DIR` (선택: 오프라인 ONNX 모델 캐시 경로)
+- `RAG_LOCAL_MIN_SCORE` (선택: 미지정 시 모델 프로필 기본값 — `bge_m3_int8=0.5505`, `arctic_m_v20_int8=0.4112`)
+- `RAG_LOCAL_CANDIDATE_K=10`, `RAG_LOCAL_RRF_K=60`, `RAG_LOCAL_CHILD_FETCH_MULT=3`
 
 | 이름 | 쓰는 모드 | 기본값 | 뜻 |
 | --- | --- | --- | --- |
@@ -214,21 +223,23 @@ backend/var/chroma_guidelines/            # DEFAULT_CHROMA_DIR, RAG_CHROMA_DIR�
 
 ## 제약사항
 
-- **인용 무결성 (#23)**: `R<번호>` 절 ID는 청크 안의 권고 번호 표기로 붙인다. 청크 끝에 다음 권고의 헤더가 걸리면 다른 권고 번호가 붙을 수 있다. 실제 추천에 쓰기 전에 검수가 필요하다. 시연 스냅샷(`section_id_version=v2.0`)도 같은 규칙으로 만들었다. RAG 트랙 포크의 v0.5.2 브랜치에 있는 파서 보강과 오래된 색인 차단 가드는 develop 미병합이다.
-- **800자 절단**: 청크가 900자까지라 에이전트 도구(`HIT_TEXT_MAX=800`)에서 뒷부분이 잘릴 수 있다.
-- **`hybrid`의 원문 필요**: `hybrid`·`hybrid_rerank`는 안에서 `bm25`를 함께 만들기 때문에 색인만으로는 뜨지 않고 승인 원문 4종이 로컬에 있어야 한다. 원문이 없으면 `ConfigError`로 멈춘다. 반대로 색인이 없거나 API 키가 틀려도 기동은 되고 BM25 단독으로 돈다.
-- **`hybrid` 저하 상태 미전달**: Chroma 장애로 BM25 단독이 되면 경고 로그만 남고, `search` 결과와 `safe_search_guidelines` 결과에는 저하 표시가 없다. 시연 전 로그와 `search_with_details` 상태로 Dense 경로가 살아 있는지 확인해야 한다.
-- **범위 가드의 한계**: `detect_unsupported_scope`는 정규식이라 사전에 없는 표현은 통과한다. 환자 맥락(기저질환·목표 누락·미기록 끼니)을 보고 보류하는 판단은 에이전트 쪽에서 따로 해야 한다.
-- **`bm25` 하한**: `RAG_BM25_MIN_SCORE` 기본값 `0.0`에서는 범위 밖 질의도 결과가 나온다. `hybrid`는 Dense-empty OOS 가드로 이를 막고, `bm25` 단독 운영에서는 가드(`safe_search_guidelines`)의 범위 차단만 남는다.
-- **`fake`의 모의 인용**: `FakeGuidelineSearch`의 `R20`·`R23`·`단백질 섭취`는 실제 색인에 없는 ID다. 시연 카드에 쓰면 공식 근거로 보일 수 있다(#21에서 실제 `EvidenceRef` 교체 또는 모의 표시를 다룬다).
+- **인용 무결성 (#23 해결)**: `extract_verified_recommendation_no`는 청크 서두 `SECTION_PREFIX_CHARS=200`자 안에서 단일 고유 권고 번호(`R<n>`)만 추출해 후미 타 권고 참조 오귀속(`see recommendation 34` 등)을 차단한다. 과거 v2.2 Chroma 정적 스냅샷(`section_id_version=v2.0`)은 보존되며, `local_hybrid` 색인은 수정된 추출기로 독립 생성된다.
+- **Reranker 및 로컬 모델 무결성 (#31 해결)**: `model_manifest.json`에 `bge_reranker_v2_m3_int8`, `bge_m3_int8`, `arctic_m_v20_int8`의 리비전과 ONNX·토크나이저 SHA-256을 고정했다. 런타임(`local_files_only=True`)에서 해시 불일치·파일 누락 시 fail-closed로 중단되며 로드 오류를 인스턴스에 캐시한다.
+- **원문 4종 미커밋**: 원문 파일은 git에 넣지 않는다(`.gitignore`). 새 환경에서는 `scripts/index_guidelines.py --audit-only` 또는 `scripts/index_local_guidelines.py --audit-only`로 배치와 해시를 먼저 확인한다.
+- **800자 절단**: 청크는 900자(또는 `local_hybrid` Parent 750자)까지 만들고 도구 `search_guidelines`는 800자로 자른다(`HIT_TEXT_MAX=800`).
+- **임베딩 호출**: `chroma`·`hybrid`·`hybrid_rerank` 질의는 OpenAI API를 부르지만, `local_hybrid`와 `bm25`는 외부 API 호출이 0건이다.
+- **Windows 네이티브**: `app_lock`이 `fcntl`을 import해서 앱이 뜨지 않는다(#25). Linux/macOS/WSL2를 쓴다.
+- **`fake`의 모의 인용 (#21 해결)**: `FakeGuidelineSearch`는 `EvidenceResolver`를 구현하지 않아 모의 근거 `R20`·`R23`가 공식 근거로 표시되지 않는다.
 - **검색 실패 사례**: NS09-B 질의에서 BM25·Small·Large 모두 부적합한 일반 고단백 근거를 돌려준 기록이 있다(develop의 가드는 CKD 처방 수치 표현이 있는 변형만 막는다). 상세는 [RAG 실험 보고서](../rag-experiment-report.md) 7절에 있다.
 - **평가 한계**: 독립 평가가 12문항이고 근거 라벨을 한 사람이 검토했다. 임상적 안전성과 실제 처방 정확도는 검증하지 않았다.
-- **열린 이슈** (2026-11-29 기준)
+- **이슈 조치 현황** (v0.5.6 통합 후보 브랜치 기준)
 
-  | 이슈 | 내용 |
+  | 이슈 | 내용 및 조치 상태 |
   | --- | --- |
-  | #21 | `resolve_evidence`와 검색 예외를 `GuidelineSearch` 계약에 정의. `OPENAI_API_KEY`가 없을 때 `ConfigError`가 아니라 `GuidelineSearchError`가 나는 불일치 포함 |
-  | #22 | RAG 설정을 `Settings`로 옮기고 Chroma 색인 위치를 `var_dir`로 통일 (`_read_rag_env`가 `wiring.py`·스크립트에 따로 있다). `tests/conftest.py`의 `disable_dotenv()`는 `Settings`만 막으므로, 시연 PC의 `backend/.env`에 있는 `OPENAI_API_KEY`·`RAG_*` 값이 테스트에 섞일 수 있다 |
-  | #23 | 권고 번호(`R<n>`) 절 ID 오귀속 검수 |
-  | #24 | 예외 처리 규칙, 원문 경로 검사, 의존성 분리 정리 |
-  | #25 | Windows에서 `app_lock`의 `fcntl` import로 앱이 뜨지 않음 (RAG 외 백엔드 공통). 지원 환경은 Linux/WSL2 |
+  | #21 | `EvidenceResolver` 프로토콜 및 `GuidelineSearchError` 계약 정의, `OPENAI_API_KEY` 누락 시 기동 단계 `ConfigError` 통일 (조치 완료) |
+  | #22 | 모든 RAG 설정을 `Settings`와 `rag_paths(settings)`로 통합, `_read_rag_env` 제거, `DEFAULT_CHROMA_DIR = REPO_ROOT / "var" / "chroma_guidelines"` (조치 완료) |
+  | #23 | 서두 200자 + 단일 고유 권고 규칙으로 후미 `R<n>` 오귀속 차단 (조치 완료) |
+  | #24 | 원문 경로 탈출 가드(`resolve_within_base`), XML `<!ENTITY` 차단, `\bml\b` 보존, `_reindex_locks`, 외부 API 오류 살균 및 구체적 예외 로깅 (조치 완료) |
+  | #25 | Windows에서 `app_lock`의 `fcntl` import로 앱이 뜨지 않음 (범위 외, 지원 환경은 Linux/WSL2) |
+  | #31 | `model_manifest.json` 고정 리비전·SHA-256 검증 및 fail-closed 기동 강제 (조치 완료) |
+  | #41 | ChromaDB 로컬 `PersistentClient` 전용 제약 명시 (`chroma_search.py`, `index_guidelines.py`); `local_hybrid`는 Chroma 미사용 독립 색인 (조치 완료) |

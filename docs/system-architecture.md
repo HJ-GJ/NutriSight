@@ -77,7 +77,7 @@ flowchart LR
 | 영양 계산·경고 | 칸별 섭취 비율 → 영양소 섭취량 → 일별 집계 → 주의/경고 판정. 외부 호출이 없는 순수 함수로 둔다. |
 | 처방 추천 에이전트 | `create_agent` + Claude. 경고가 생기면 추천 카드를 만들고, 의사의 대화에 답한다. 대화 기록은 체크포인터(`checkpoints.db`)에 둔다. |
 | VLM API | 섭취 추정에 쓰는 외부 모델. 테스트로 정한다. |
-| 가이드라인 검색 | RAG 문서(`docs/research/rag-sources/`)에서 근거 구절을 찾는다. |
+| 가이드라인 검색 | 승인된 RAG 문서(`docs/research/rag-sources/`)에서 근거 구절을 찾는다. 기본값은 `fake`이며 `bm25`·`chroma`·`hybrid`·`hybrid_rerank` 및 선택형 로컬 하이브리드 후보 `local_hybrid`(`var/local_guidelines/`, 외부 임베딩 API 전송 0건)를 지원한다. |
 
 ## 3. 핵심 흐름
 
@@ -431,7 +431,7 @@ backend/
     jobs/              분석 작업 실행기 (대기열, 세마포어, 상태 전이)
     intake/            IntakeEstimator 인터페이스, VLM 어댑터들, 응답 검증
     nutrition/         목표량, 섭취량 환산, 일별 집계, 경고 규칙
-    recommender/       가이드라인 검색, 카드 생성기
+    recommender/       가이드라인 검색(`fake`/`bm25`/`chroma`/`hybrid`/`hybrid_rerank`/`local_hybrid`), 카드 생성기
       agent/           대화 에이전트: graph(그래프·프롬프트), tools(도구), card_schema,
                        history(복구·화면용 메시지), stream(이벤트 변환), events, fake_model,
                        memory_cards
@@ -439,12 +439,14 @@ backend/
     storage/           SQLite 접근(threads 포함), 사진 저장
   tests/
   scripts/
-    seed.py            모의 데이터 넣기
-    eval_intake.py     기대 결과를 정한 모의 식판 사진으로 어댑터 비교
-    check_agent_risks.py  실제 모델로 구조화 출력·thinking 왕복 확인 (수동, API 키 필요)
+    seed.py                    모의 데이터 넣기
+    index_guidelines.py        v2.2 Chroma 색인 구축·원문 SHA-256 감사
+    index_local_guidelines.py  v0.5.6 로컬 Parent-Child ONNX 색인 구축·모델/원문 감사
+    eval_intake.py             기대 결과를 정한 모의 식판 사진으로 어댑터 비교
+    check_agent_risks.py       실제 모델로 구조화 출력·thinking 왕복 확인 (수동, API 키 필요)
 frontend/              React (Vite). 빌드 결과를 FastAPI가 제공
 data/seed/
-var/                   실행 중 생기는 파일 (git 제외)
+var/                   실행 중 생기는 파일 (git 제외; chroma_guidelines/, local_guidelines/, models/ 포함)
 ```
 
 모듈 담당([설계 전 검토](pilot-design-review.md) 7절)과 이렇게 맞춘다: 섭취 추정 → `intake/`·`eval_intake.py`, 영양 계산·경고 → `nutrition/`·`seed.py`, 백엔드·화면 → `api/`·`events/`·`jobs/`·`storage/`·`frontend/`, 처방 추천 → `recommender/`.
@@ -469,5 +471,5 @@ var/                   실행 중 생기는 파일 (git 제외)
 
 1. **VLM 선정** — 칸별 기대 섭취 비율을 정해 둔 모의 식판 사진으로 어댑터를 비교해 정한다(저울 실측은 하지 않는다). 반복 호출로 결과를 안정화할지도 함께 정한다.
 2. **추천 카드 구조화 출력** — `ProviderStrategy`를 제안한다. 모의 전송 테스트로 요청 모양(`tool_choice` 없음, `output_config.format` 있음)은 고정했고, 실제 모델이 카드를 내는지는 확인 스크립트(`uv run python -m scripts.check_agent_risks`)의 R1로 본다. 키를 가진 사람의 실행 결과가 아직 없다. 상세는 [환자별 에이전트 대화](specs/agent-chat.md).
-3. **가이드라인 검색 품질** — BM25로 한국어·영어 혼합 문서에서 근거를 잘 찾는지 확인하고, 부족하면 임베딩으로 바꾼다.
+3. **가이드라인 검색 품질** — v2.2 Hybrid와 별도로, 외부 임베딩 API 전송 없이 동작하는 v0.5.6 선택형 로컬 후보 `local_hybrid` (`bge_m3_int8` / `arctic_m_v20_int8`, Parent-Child + 스코핑 정규화)가 통합 후보로 준비됐다. 실제 Claude API 종단 연계 및 블라인드 임상 평가는 별도 승인 후 진행한다([통합 준비 보고서](research/rag/current/v0.5.6/INTEGRATION_READINESS_REPORT.md) 참조).
 4. **사진 단위 품질 문제 저장** — 사진 전체가 판단 불가일 때의 `image_issues`를 화면 ④에 보여 줄 칸이 데이터 모델에 없다. `photos`에 `quality_issues`를 더할지 데이터 모델에서 정한다.

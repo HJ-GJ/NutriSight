@@ -13,7 +13,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
+import json
 import logging
 import math
 import time
@@ -27,12 +29,30 @@ from app.recommender.guideline_types import GuidelineHit, GuidelineSearch
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_BGE_ONNX_MODEL_NAME = "BAAI/bge-reranker-v2-m3 (ONNX INT8)"
+_MODEL_MANIFEST_PATH = Path(__file__).resolve().parent / "model_manifest.json"
+DEFAULT_BGE_ONNX_MODEL_NAME = "Saegus/bge-reranker-v2-m3-onnx-int8"
 DEFAULT_BGE_ONNX_DIR = (
-    Path(__file__).resolve().parents[2] / "var" / "models" / "bge-reranker-v2-m3-onnx-int8"
+    Path(__file__).resolve().parents[3] / "var" / "models" / "bge-reranker-v2-m3-onnx-int8"
 )
 DEFAULT_MAX_TOKENS = 512
 DEFAULT_RERANK_CANDIDATES = 10
+
+
+def _compute_file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(65536), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def load_reranker_manifest_entry(model_key: str = "bge_reranker_v2_m3_int8") -> dict[str, Any]:
+    """`model_manifest.json`에서 Reranker 모델 출처·리비전·기대 SHA-256을 읽는다(#31)."""
+    data = json.loads(_MODEL_MANIFEST_PATH.read_text(encoding="utf-8"))
+    for entry in data.get("reranker_models", []):
+        if entry.get("model_key") == model_key:
+            return dict(entry)
+    raise FileNotFoundError(f"model_manifest.json에 Reranker 항목이 없다: {model_key}")
 
 
 class RerankStatus(StrEnum):
@@ -90,12 +110,12 @@ def _sigmoid(x: float) -> float:
 
 
 class OnnxBgeReranker:
-    """`onnxruntime` + `tokenizers` 기반 로컬 CPU `BAAI/bge-reranker-v2-m3` ONNX Reranker.
+    """`onnxruntime` + `tokenizers` 기반 로컬 CPU ONNX Reranker.
 
     - PyTorch 없이 백엔드 기본 의존성(`onnxruntime`, `tokenizers`, `numpy`)만으로 동작한다.
     - batch size 1로 추론해 결정적 점수와 안정적인 CPU 메모리 사용량을 유지한다.
-    - 모델 파일이나 런타임이 없으면 예외를 던지지 않고
-      `RERANK_UNAVAILABLE`로 fallback 신호를 반환한다.
+    - 로드 전 모델·토크나이저 파일 존재와 SHA-256 무결성을 검증하며(#31), 영구 로드 실패는
+      인스턴스에 기록해 후속 요청에서 반복 재로드를 시도하지 않는다.
     """
 
     def __init__(
@@ -107,6 +127,9 @@ class OnnxBgeReranker:
         model_name: str = DEFAULT_BGE_ONNX_MODEL_NAME,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         intra_op_num_threads: int = 2,
+        expected_onnx_sha256: str | None = None,
+        expected_tokenizer_sha256: str | None = None,
+        verify_hashes: bool = True,
     ) -> None:
         self.model_dir = Path(model_dir)
         self.model_filename = model_filename
@@ -114,37 +137,79 @@ class OnnxBgeReranker:
         self.model_name = model_name
         self.max_tokens = max_tokens
         self.intra_op_num_threads = intra_op_num_threads
+        manifest_entry = load_reranker_manifest_entry()
+        self.repo_id = str(manifest_entry["repo_id"])
+        self.revision = str(manifest_entry["revision"])
+        self.expected_onnx_sha256 = (
+            expected_onnx_sha256
+            if expected_onnx_sha256 is not None
+            else str(manifest_entry["onnx_sha256"])
+        )
+        self.expected_tokenizer_sha256 = (
+            expected_tokenizer_sha256
+            if expected_tokenizer_sha256 is not None
+            else str(manifest_entry["tokenizer_sha256"])
+        )
+        self.verify_hashes = verify_hashes
         self._session: Any | None = None
         self._tokenizer: Any | None = None
         self._input_names: set[str] = set()
+        self._load_error: str | None = None
+        self.load_attempts: int = 0
+
+    def verify_files(self) -> tuple[Path, Path]:
+        """모델·토크나이저 존재 여부와 기대 SHA-256 무결성을 검증한다(#31)."""
+        model_path = self.model_dir / self.model_filename
+        tokenizer_path = self.model_dir / self.tokenizer_filename
+        if not model_path.is_file() or not tokenizer_path.is_file():
+            raise FileNotFoundError(
+                f"ONNX Reranker 모델 파일이 없다: {model_path} / {tokenizer_path}"
+            )
+        if self.verify_hashes:
+            actual_onnx = _compute_file_sha256(model_path)
+            if actual_onnx != self.expected_onnx_sha256:
+                raise ValueError(
+                    f"ONNX Reranker 모델 SHA-256 불일치: "
+                    f"expected={self.expected_onnx_sha256[:12]}..., actual={actual_onnx[:12]}..."
+                )
+            actual_tok = _compute_file_sha256(tokenizer_path)
+            if actual_tok != self.expected_tokenizer_sha256:
+                raise ValueError(
+                    "ONNX Reranker 토크나이저 SHA-256 불일치: "
+                    f"expected={self.expected_tokenizer_sha256[:12]}..., "
+                    f"actual={actual_tok[:12]}..."
+                )
+        return model_path, tokenizer_path
 
     def _ensure_loaded(self) -> tuple[Any, Any]:
         if self._session is not None and self._tokenizer is not None:
             return self._session, self._tokenizer
+        if self._load_error is not None:
+            raise RuntimeError(self._load_error)
 
-        model_path = self.model_dir / self.model_filename
-        tokenizer_path = self.model_dir / self.tokenizer_filename
-        if not model_path.exists() or not tokenizer_path.exists():
-            raise FileNotFoundError(
-                f"ONNX Reranker 모델 파일이 없다: {model_path} / {tokenizer_path}"
+        self.load_attempts += 1
+        try:
+            model_path, tokenizer_path = self.verify_files()
+
+            import onnxruntime as ort
+            from tokenizers import Tokenizer
+
+            sess_options = ort.SessionOptions()
+            sess_options.intra_op_num_threads = self.intra_op_num_threads
+            sess_options.inter_op_num_threads = 1
+            sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+
+            session = ort.InferenceSession(
+                str(model_path),
+                sess_options=sess_options,
+                providers=["CPUExecutionProvider"],
             )
-
-        import onnxruntime as ort
-        from tokenizers import Tokenizer
-
-        sess_options = ort.SessionOptions()
-        sess_options.intra_op_num_threads = self.intra_op_num_threads
-        sess_options.inter_op_num_threads = 1
-        sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-
-        session = ort.InferenceSession(
-            str(model_path),
-            sess_options=sess_options,
-            providers=["CPUExecutionProvider"],
-        )
-        tokenizer = Tokenizer.from_file(str(tokenizer_path))
-        tokenizer.no_padding()
-        tokenizer.no_truncation()
+            tokenizer = Tokenizer.from_file(str(tokenizer_path))
+            tokenizer.no_padding()
+            tokenizer.no_truncation()
+        except Exception as exc:
+            self._load_error = f"{type(exc).__name__}: {exc}"
+            raise
 
         self._session = session
         self._tokenizer = tokenizer

@@ -1,0 +1,58 @@
+{
+  "manifest_version": "1.0",
+  "local_embedding_models": [
+    {
+      "model_key": "bge_m3_int8",
+      "profile": "high_precision",
+      "repo_id": "Xenova/bge-m3",
+      "revision": "4de13258303883538bd53b696b452bf8099f0858",
+      "license": "MIT",
+      "onnx_file": "onnx/model_int8.onnx",
+      "onnx_sha256": "a206e10e995aa2a833924bcd725ba5dd6c3425cd34bac3cf2b5677cd2a1c51d6",
+      "tokenizer_file": "tokenizer.json",
+      "tokenizer_sha256": "6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790",
+      "dimension": 1024,
+      "max_tokens": 512,
+      "pooling": "cls",
+      "query_prefix": "",
+      "passage_prefix": "",
+      "default_similarity_threshold": 0.5505,
+      "external_transmission": false,
+      "notes": "v0.5.6 frozen high-precision ONNX INT8 profile (Parent-Child 400/80->750, Exact@5 81.5%, Cand@10 85.2%, VmHWM 1169.07 MiB, Warm P95 403.94 ms)"
+    },
+    {
+      "model_key": "arctic_m_v20_int8",
+      "profile": "lightweight",
+      "repo_id": "Snowflake/snowflake-arctic-embed-m-v2.0",
+      "revision": "95c2741480856aa9666782eb4afe11959938017f",
+      "license": "Apache-2.0",
+      "onnx_file": "onnx/model_int8.onnx",
+      "onnx_sha256": "03d923bb1850ebdccb068e2f3abd8aa43fe81c50d07d037ef103fe3d0fb78e3b",
+      "tokenizer_file": "tokenizer.json",
+      "tokenizer_sha256": "f1cc44ad7faaeec47241864835473fd5403f2da94673f3f764a77ebcb0a803ec",
+      "dimension": 768,
+      "max_tokens": 512,
+      "pooling": "sentence_embedding",
+      "query_prefix": "query: ",
+      "passage_prefix": "",
+      "default_similarity_threshold": 0.4112,
+      "external_transmission": false,
+      "notes": "Official Snowflake Apache-2.0 lightweight ONNX INT8 ops profile (Parent-Child 400/80->750, VmHWM 862.68 MiB, Warm P95 236.02 ms)"
+    }
+  ],
+  "reranker_models": [
+    {
+      "model_key": "bge_reranker_v2_m3_int8",
+      "repo_id": "Saegus/bge-reranker-v2-m3-onnx-int8",
+      "revision": "a3a94bcee43b7624689be7ea1fcd6f69bb836b80",
+      "license": "Apache-2.0",
+      "onnx_file": "model_int8.onnx",
+      "onnx_sha256": "106ccda28483fc5be51d48c3e7495a965fb05df5f2954a9e2872e8f04a469f33",
+      "tokenizer_file": "tokenizer.json",
+      "tokenizer_sha256": "69564b696052886ed0ac63fa393e928384e0f8caada38c1f4864a9bfbf379c15",
+      "max_tokens": 512,
+      "external_transmission": false,
+      "notes": "Issue #31 pinned origin and SHA-256 verification for hybrid_rerank mode"
+    }
+  ]
+}

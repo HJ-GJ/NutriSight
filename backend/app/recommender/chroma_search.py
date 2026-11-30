@@ -6,12 +6,15 @@
 3. 검증 통과 후에만 `active_pointer.json`을 임시 파일 + `os.replace()`로 원자적 교체한다.
 4. API 오류·배치 실패 시 실패 버전은 `failed`로 남기고 기존 활성 색인은 손상 없이 유지된다.
 5. `resolve_evidence(doc_id, section)`로 `EvidenceRef`에서 정확한 원문 청크를 역추적한다.
+6. 보안 제약(#41): `chromadb`는 반드시 로컬 `PersistentClient` 전용으로만 열며 HTTP/서버 모드는
+   사용하지 않는다. 각 운영 환경에서 직접 구축·검증한 로컬 색인 디렉터리만 열어야 한다.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import threading
@@ -23,7 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from app.recommender.guideline_types import GuidelineHit
+from app.recommender.guideline_types import GuidelineHit, GuidelineSearchError
 from app.recommender.query_expander import expand_bilingual_query
 from app.recommender.rag_sources import (
     DEFAULT_CHROMA_DIR,
@@ -36,6 +39,7 @@ from app.recommender.rag_sources import (
     load_source_manifest,
 )
 
+logger = logging.getLogger(__name__)
 COLLECTION_NAME = "nutrisight_guideline_chunks"
 INDEX_META_FILENAME = "index_meta.json"
 ACTIVE_POINTER_FILENAME = "active_pointer.json"
@@ -46,6 +50,8 @@ ACTIVE_POINTER_FILENAME = "active_pointer.json"
 # 그래서 버전마다 한 번만 열고, 여는 구간은 lock으로 직렬화한다.
 _search_collections: dict[Path, Any] = {}
 _search_collections_lock = threading.Lock()
+_reindex_locks: dict[Path, threading.Lock] = {}
+_reindex_locks_guard = threading.Lock()
 VERSIONS_SUBDIR = "versions"
 DEFAULT_EMBEDDING_MODEL = "text-embedding-3-large"
 DEFAULT_MIN_RELEVANCE_SCORE = 0.50
@@ -61,8 +67,12 @@ def _validate_version_id(version_id: str) -> str:
     return version_id
 
 
-class GuidelineSearchError(RuntimeError):
-    """가이드라인 색인 누락·손상·모델 불일치·외부 임베딩 호출 실패를 명시적으로 보고하는 예외."""
+def _sanitize_external_error(exc: Exception) -> str:
+    """외부 SDK 예외 원문(키·본문) 노출을 막고 예외 타입과 상태 코드만 반환한다(#24)."""
+    status_code = getattr(exc, "status_code", None)
+    if status_code is not None:
+        return f"{type(exc).__name__}(status_code={status_code})"
+    return type(exc).__name__
 
 
 class EmbeddingBackend(Protocol):
@@ -120,9 +130,9 @@ class OpenAIEmbeddingBackend:
             response = self._client.embeddings.create(model=self.model, input=list(texts))
         except Exception as exc:
             self.usage.error_count += 1
-            raise GuidelineSearchError(
-                f"임베딩 API 호출 실패 ({type(exc).__name__}): {exc}"
-            ) from exc
+            safe_reason = _sanitize_external_error(exc)
+            logger.warning("OpenAI 임베딩 API 호출 실패 (%s)", safe_reason)
+            raise GuidelineSearchError(f"임베딩 API 호출 실패 ({safe_reason})") from None
 
         usage_obj = getattr(response, "usage", None)
         if usage_obj is not None:
@@ -224,7 +234,8 @@ def read_index_meta(version_dir: str | Path) -> dict[str, Any] | None:
     try:
         data = json.loads(meta_path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else None
-    except Exception:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        logger.warning("index_meta.json 읽기 실패 (%s): %s", meta_path, type(exc).__name__)
         return None
 
 
@@ -311,6 +322,7 @@ def index_guideline_sources(
     실패 시 새 버전 디렉터리는 `failed` 상태로 남고, 기존 활성 포인터와 색인은 변경되지 않는다.
     """
     import chromadb
+    from chromadb.errors import ChromaError
 
     root = Path(persist_dir)
     _, manifest_sha = load_source_manifest(manifest_path)
@@ -318,197 +330,212 @@ def index_guideline_sources(
         sources_dir, manifest_path=manifest_path, require_approved=require_approved
     )
 
-    # 1) 무변경 스킵 (임베딩 API를 호출하지 않되, 로컬 Chroma 컬렉션 정상 열림·건수까지 확인)
-    if not force_rebuild and fast_hashes:
+    with _reindex_locks_guard:
+        reindex_lock = _reindex_locks.setdefault(root.resolve(), threading.Lock())
+
+    with reindex_lock:
+        # 1) 무변경 스킵 (임베딩 API를 호출하지 않되, 로컬 Chroma 컬렉션 정상 열림·건수까지 확인)
+        if not force_rebuild and fast_hashes:
+            try:
+                active_dir, active_meta = resolve_active_version_dir(root)
+                expected_chunks = int(active_meta.get("indexed_chunks", 0))
+                if (
+                    active_meta.get("embedding_model") == embedding_model
+                    and active_meta.get("chunk_size") == chunk_size
+                    and active_meta.get("chunk_overlap") == chunk_overlap
+                    and active_meta.get("extractor_version") == EXTRACTOR_VERSION
+                    and active_meta.get("section_id_version") == SECTION_ID_VERSION
+                    and active_meta.get("manifest_sha256") == manifest_sha
+                    and active_meta.get("doc_hashes") == fast_hashes
+                    and int(active_meta.get("vector_dim", 0)) > 0
+                    and expected_chunks > 0
+                ):
+                    check_client = chromadb.PersistentClient(path=str(active_dir))
+                    check_col = check_client.get_collection(name=COLLECTION_NAME)
+                    if check_col.count() == expected_chunks:
+                        return {
+                            "success": True,
+                            "skipped_unchanged": True,
+                            "active_version": active_dir.name,
+                            "embedding_model": embedding_model,
+                            "vector_dim": int(active_meta["vector_dim"]),
+                            "indexed_chunks": expected_chunks,
+                            "status_by_artifact": active_meta.get("status_by_artifact", {}),
+                            "missing_or_unapproved_doc_ids": active_meta.get(
+                                "missing_or_unapproved_doc_ids", []
+                            ),
+                            "persist_dir": str(root),
+                        }
+            except (
+                ChromaError,
+                GuidelineSearchError,
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                RuntimeError,
+            ) as exc:
+                logger.warning("기존 활성 색인 무변경 확인 실패 — 새 버전 구축으로 진행 (%s)", exc)
+
+        # 2) 매니페스트 검증 및 청킹 (실패 시 기존 활성 색인 무손상)
         try:
-            active_dir, active_meta = resolve_active_version_dir(root)
-            expected_chunks = int(active_meta.get("indexed_chunks", 0))
-            if (
-                active_meta.get("embedding_model") == embedding_model
-                and active_meta.get("chunk_size") == chunk_size
-                and active_meta.get("chunk_overlap") == chunk_overlap
-                and active_meta.get("extractor_version") == EXTRACTOR_VERSION
-                and active_meta.get("section_id_version") == SECTION_ID_VERSION
-                and active_meta.get("manifest_sha256") == manifest_sha
-                and active_meta.get("doc_hashes") == fast_hashes
-                and int(active_meta.get("vector_dim", 0)) > 0
-                and expected_chunks > 0
-            ):
-                check_client = chromadb.PersistentClient(path=str(active_dir))
-                check_col = check_client.get_collection(name=COLLECTION_NAME)
-                if check_col.count() == expected_chunks:
-                    return {
-                        "success": True,
-                        "skipped_unchanged": True,
-                        "active_version": active_dir.name,
-                        "embedding_model": embedding_model,
-                        "vector_dim": int(active_meta["vector_dim"]),
-                        "indexed_chunks": expected_chunks,
-                        "status_by_artifact": active_meta.get("status_by_artifact", {}),
-                        "missing_or_unapproved_doc_ids": active_meta.get(
-                            "missing_or_unapproved_doc_ids", []
-                        ),
-                        "persist_dir": str(root),
-                    }
-        except Exception:
-            pass
+            chunks, load_report = load_guideline_chunks(
+                sources_dir,
+                manifest_path=manifest_path,
+                chunk_size=chunk_size,
+                chunk_overlap=chunk_overlap,
+                require_approved=require_approved,
+                fail_on_approved_issue=True,
+            )
+        except ValueError as exc:
+            raise GuidelineSearchError(str(exc)) from exc
 
-    # 2) 매니페스트 검증 및 청킹 (실패 시 기존 활성 색인 무손상)
-    try:
-        chunks, load_report = load_guideline_chunks(
-            sources_dir,
-            manifest_path=manifest_path,
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap,
-            require_approved=require_approved,
-            fail_on_approved_issue=True,
-        )
-    except ValueError as exc:
-        raise GuidelineSearchError(str(exc)) from exc
-
-    if not chunks:
-        raise GuidelineSearchError(
-            f"색인 가능한 승인 문헌이 없다: {sources_dir} "
-            f"(미승인/누락={load_report.get('missing_or_unapproved_doc_ids')})"
-        )
-
-    # 3) 새 버전 디렉터리 생성 (기존 활성 버전과 완전히 분리)
-    version_id = f"v{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
-    version_dir = root / VERSIONS_SUBDIR / version_id
-    version_dir.mkdir(parents=True, exist_ok=True)
-    meta_path = version_dir / INDEX_META_FILENAME
-
-    def _mark_failed(reason: str) -> None:
-        _atomic_write_json(
-            meta_path,
-            {
-                "version_id": version_id,
-                "status": "failed",
-                "error": reason,
-                "embedding_model": embedding_model,
-                "created_at": datetime.now(UTC).isoformat(),
-            },
-        )
-
-    try:
-        probe_vec = embedding_backend.embed_texts(["dimension probe"])[0]
-        vector_dim = len(probe_vec)
-        if vector_dim < 1:
-            raise GuidelineSearchError("임베딩 차원이 0이다.")
-
-        client = chromadb.PersistentClient(path=str(version_dir))
-        collection = client.create_collection(
-            name=COLLECTION_NAME,
-            metadata={"hnsw:space": "cosine"},
-        )
-
-        for batch_index, i in enumerate(range(0, len(chunks), batch_size)):
-            batch = chunks[i : i + batch_size]
-            documents = [f"{c.document_title} ({c.section})\n{c.text}" for c in batch]
-            vectors = embedding_backend.embed_texts(documents)
-            if len(vectors) != len(batch):
-                raise GuidelineSearchError(
-                    f"임베딩 응답 개수 불일치: expected={len(batch)}, got={len(vectors)}"
-                )
-            if any(len(v) != vector_dim for v in vectors):
-                raise GuidelineSearchError("배치 내 임베딩 벡터 차원이 일관되지 않다.")
-
-            if batch_writer_hook is not None:
-                batch_writer_hook(batch_index, batch)
-
-            embeddings_payload: list[Sequence[float]] = [list(v) for v in vectors]
-            collection.add(
-                ids=[c.chunk_id for c in batch],
-                embeddings=embeddings_payload,
-                documents=documents,
-                metadatas=[
-                    {
-                        "chunk_id": c.chunk_id,
-                        "doc_id": c.doc_id,
-                        "artifact_id": c.artifact_id,
-                        "section": c.section,
-                        "locator": c.locator,
-                        "verified_recommendation_no": c.verified_recommendation_no or "",
-                        "text": c.text,
-                        "source_url": c.source_url,
-                        "document_title": c.document_title,
-                        "publisher": c.publisher,
-                        "published_year_or_edition": c.published_year_or_edition,
-                        "actual_source_file": c.actual_source_file,
-                        "source_format": c.source_format,
-                        "language": c.language,
-                        "file_sha256": c.file_sha256,
-                        "review_status": c.review_status,
-                    }
-                    for c in batch
-                ],
+        if not chunks:
+            raise GuidelineSearchError(
+                f"색인 가능한 승인 문헌이 없다: {sources_dir} "
+                f"(미승인/누락={load_report.get('missing_or_unapproved_doc_ids')})"
             )
 
-        # 4) 활성화 전 무결성 검증
-        expected_doc_ids = {c.doc_id for c in chunks}
-        _verify_candidate_index(
-            version_dir=version_dir,
-            expected_count=len(chunks),
-            expected_doc_ids=expected_doc_ids,
-            expected_dim=vector_dim,
-            probe_vector=probe_vec,
-        )
+        # 3) 새 버전 디렉터리 생성 (기존 활성 버전과 완전히 분리)
+        version_id = f"v{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
+        version_dir = root / VERSIONS_SUBDIR / version_id
+        version_dir.mkdir(parents=True, exist_ok=True)
+        meta_path = version_dir / INDEX_META_FILENAME
 
-        indexed_at = datetime.now(UTC).isoformat()
-        doc_hashes = {
-            aid: info["actual_sha256"]
-            for aid, info in load_report["status_by_artifact"].items()
-            if info.get("loaded") and info.get("actual_sha256")
-        }
-        meta_payload = {
-            "version_id": version_id,
-            "status": "verified",
-            "collection_name": COLLECTION_NAME,
-            "embedding_model": embedding_model,
-            "vector_dim": vector_dim,
-            "chunk_size": chunk_size,
-            "chunk_overlap": chunk_overlap,
-            "extractor_version": EXTRACTOR_VERSION,
-            "section_id_version": SECTION_ID_VERSION,
-            "manifest_sha256": manifest_sha,
-            "indexed_chunks": len(chunks),
-            "loaded_doc_ids": sorted(expected_doc_ids),
-            "missing_or_unapproved_doc_ids": load_report.get("missing_or_unapproved_doc_ids", []),
-            "doc_hashes": doc_hashes,
-            "status_by_artifact": load_report["status_by_artifact"],
-            "indexed_at": indexed_at,
-        }
-        _atomic_write_json(meta_path, meta_payload)
+        def _mark_failed(reason: str) -> None:
+            _atomic_write_json(
+                meta_path,
+                {
+                    "version_id": version_id,
+                    "status": "failed",
+                    "error": reason,
+                    "embedding_model": embedding_model,
+                    "created_at": datetime.now(UTC).isoformat(),
+                },
+            )
 
-        # 5) 검증 통과 후에만 active_pointer.json 원자 교체
-        _atomic_write_json(
-            root / ACTIVE_POINTER_FILENAME,
-            {
-                "active_version": version_id,
+        try:
+            probe_vec = embedding_backend.embed_texts(["dimension probe"])[0]
+            vector_dim = len(probe_vec)
+            if vector_dim < 1:
+                raise GuidelineSearchError("임베딩 차원이 0이다.")
+
+            client = chromadb.PersistentClient(path=str(version_dir))
+            collection = client.create_collection(
+                name=COLLECTION_NAME,
+                metadata={"hnsw:space": "cosine"},
+            )
+
+            for batch_index, i in enumerate(range(0, len(chunks), batch_size)):
+                batch = chunks[i : i + batch_size]
+                documents = [f"{c.document_title} ({c.section})\n{c.text}" for c in batch]
+                vectors = embedding_backend.embed_texts(documents)
+                if len(vectors) != len(batch):
+                    raise GuidelineSearchError(
+                        f"임베딩 응답 개수 불일치: expected={len(batch)}, got={len(vectors)}"
+                    )
+                if any(len(v) != vector_dim for v in vectors):
+                    raise GuidelineSearchError("배치 내 임베딩 벡터 차원이 일관되지 않다.")
+
+                if batch_writer_hook is not None:
+                    batch_writer_hook(batch_index, batch)
+
+                embeddings_payload: list[Sequence[float]] = [list(v) for v in vectors]
+                collection.add(
+                    ids=[c.chunk_id for c in batch],
+                    embeddings=embeddings_payload,
+                    documents=documents,
+                    metadatas=[
+                        {
+                            "chunk_id": c.chunk_id,
+                            "doc_id": c.doc_id,
+                            "artifact_id": c.artifact_id,
+                            "section": c.section,
+                            "locator": c.locator,
+                            "verified_recommendation_no": c.verified_recommendation_no or "",
+                            "text": c.text,
+                            "source_url": c.source_url,
+                            "document_title": c.document_title,
+                            "publisher": c.publisher,
+                            "published_year_or_edition": c.published_year_or_edition,
+                            "actual_source_file": c.actual_source_file,
+                            "source_format": c.source_format,
+                            "language": c.language,
+                            "file_sha256": c.file_sha256,
+                            "review_status": c.review_status,
+                        }
+                        for c in batch
+                    ],
+                )
+
+            # 4) 활성화 전 무결성 검증
+            expected_doc_ids = {c.doc_id for c in chunks}
+            _verify_candidate_index(
+                version_dir=version_dir,
+                expected_count=len(chunks),
+                expected_doc_ids=expected_doc_ids,
+                expected_dim=vector_dim,
+                probe_vector=probe_vec,
+            )
+
+            indexed_at = datetime.now(UTC).isoformat()
+            doc_hashes = {
+                aid: info["actual_sha256"]
+                for aid, info in load_report["status_by_artifact"].items()
+                if info.get("loaded") and info.get("actual_sha256")
+            }
+            meta_payload = {
+                "version_id": version_id,
+                "status": "verified",
+                "collection_name": COLLECTION_NAME,
                 "embedding_model": embedding_model,
                 "vector_dim": vector_dim,
+                "chunk_size": chunk_size,
+                "chunk_overlap": chunk_overlap,
+                "extractor_version": EXTRACTOR_VERSION,
+                "section_id_version": SECTION_ID_VERSION,
+                "manifest_sha256": manifest_sha,
                 "indexed_chunks": len(chunks),
-                "activated_at": indexed_at,
-            },
-        )
-    except Exception as exc:
-        _mark_failed(f"{type(exc).__name__}: {exc}")
-        if isinstance(exc, GuidelineSearchError):
-            raise
-        raise GuidelineSearchError(f"Chroma 재색인 실패 ({type(exc).__name__}): {exc}") from exc
+                "loaded_doc_ids": sorted(expected_doc_ids),
+                "missing_or_unapproved_doc_ids": load_report.get(
+                    "missing_or_unapproved_doc_ids", []
+                ),
+                "doc_hashes": doc_hashes,
+                "status_by_artifact": load_report["status_by_artifact"],
+                "indexed_at": indexed_at,
+            }
+            _atomic_write_json(meta_path, meta_payload)
 
-    return {
-        "success": True,
-        "skipped_unchanged": False,
-        "active_version": version_id,
-        "embedding_model": embedding_model,
-        "vector_dim": vector_dim,
-        "indexed_chunks": len(chunks),
-        "loaded_doc_ids": sorted({c.doc_id for c in chunks}),
-        "missing_or_unapproved_doc_ids": load_report.get("missing_or_unapproved_doc_ids", []),
-        "status_by_artifact": load_report["status_by_artifact"],
-        "persist_dir": str(root),
-    }
+            # 5) 검증 통과 후에만 active_pointer.json 원자 교체
+            _atomic_write_json(
+                root / ACTIVE_POINTER_FILENAME,
+                {
+                    "active_version": version_id,
+                    "embedding_model": embedding_model,
+                    "vector_dim": vector_dim,
+                    "indexed_chunks": len(chunks),
+                    "activated_at": indexed_at,
+                },
+            )
+        except Exception as exc:
+            reason = f"{type(exc).__name__}: {exc}"
+            _mark_failed(reason)
+            if isinstance(exc, GuidelineSearchError):
+                raise
+            raise GuidelineSearchError(f"Chroma 재색인 실패 ({reason})") from exc
+
+        return {
+            "success": True,
+            "skipped_unchanged": False,
+            "active_version": version_id,
+            "embedding_model": embedding_model,
+            "vector_dim": vector_dim,
+            "indexed_chunks": len(chunks),
+            "loaded_doc_ids": sorted({c.doc_id for c in chunks}),
+            "missing_or_unapproved_doc_ids": load_report.get("missing_or_unapproved_doc_ids", []),
+            "status_by_artifact": load_report["status_by_artifact"],
+            "persist_dir": str(root),
+        }
 
 
 def _open_search_collection(version_dir: Path) -> Any:

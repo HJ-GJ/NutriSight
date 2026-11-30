@@ -154,7 +154,7 @@ uv run python -m scripts.export_openapi   # frontend/src/api/generated/openapi.j
 ## 제약사항
 
 - Python 3.12 계열만 지원한다(`requires-python = ">=3.12,<3.13"`). 의존성 버전은 `uv.lock`으로 고정한다.
-- HTTP 엔드포인트는 `GET /api/health`, 환자·추천·처방 API(`docs/specs/patient-recommendation-api.md`), 사진 업로드·끼니·전량 기록 API와 `GET /api/events` SSE(`docs/specs/photo-pipeline.md`)다. VLM 섭취 추정(`claude`)과 가이드라인 검색(`chroma`·`bm25`·`hybrid`·`hybrid_rerank`)은 등록돼 있지만 기본값은 `fake`다. 대화 에이전트(`AGENT=fake|real`)는 등록돼 있고 기본값은 `fake`다(`docs/specs/agent-chat.md`, 스레드·대화 API 포함). 실제 추천 카드 생성기(`RECOMMENDER=real`)는 `RECOMMENDATION_GENERATORS`에 등록돼 있고 기본값은 `fake`다(`docs/specs/patient-recommendation-api.md`). 프론트엔드 화면 ①②는 생성 클라이언트로 실제 API를 부르고, 백엔드 없이 개발할 때만 MSW 모의를 쓴다(`docs/specs/frontend-shell-upload.md`).
+- HTTP 엔드포인트는 `GET /api/health`, 환자·추천·처방 API(`docs/specs/patient-recommendation-api.md`), 사진 업로드·끼니·전량 기록 API와 `GET /api/events` SSE(`docs/specs/photo-pipeline.md`)다. VLM 섭취 추정(`claude`)과 가이드라인 검색(`chroma`·`bm25`·`hybrid`·`hybrid_rerank`·`local_hybrid`)은 등록돼 있지만 기본값은 `fake`다. 대화 에이전트(`AGENT=fake|real`)는 등록돼 있고 기본값은 `fake`다(`docs/specs/agent-chat.md`, 스레드·대화 API 포함). 실제 추천 카드 생성기(`RECOMMENDER=real`)는 `RECOMMENDATION_GENERATORS`에 등록돼 있고 기본값은 `fake`다(`docs/specs/patient-recommendation-api.md`). 프론트엔드 화면 ①②는 생성 클라이언트로 실제 API를 부르고, 백엔드 없이 개발할 때만 MSW 모의를 쓴다(`docs/specs/frontend-shell-upload.md`).
 - 접근 제어와 rate limiting이 없다(파일럿 전제). 서버는 기본 호스트 `127.0.0.1`로 띄운다.
 - `EstimationRequest`의 이미지 경로는 계약 단계에서 검증하지 않는다. 사진을 실제로 여는 구현(VLM 어댑터·업로드 API)은 경로가 `var/photos/` 안인지 확인하고 이미지 내용을 검증해야 한다.
 - 타입 검사는 pyright(dev 의존성, 대상 `app`)로 한다. CI, Docker는 쓰지 않는다.

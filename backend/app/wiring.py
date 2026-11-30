@@ -47,16 +47,14 @@ langchain_anthropic·Anthropic SDK를 기본 경로에서 빼려고서다. 기�
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dotenv import dotenv_values
 from pydantic import SecretStr
 
-from app.config import BACKEND_ENV_FILE, ConfigError, Settings, storage_paths
+from app.config import ConfigError, Settings, rag_paths, storage_paths
 from app.intake.fake import FakeEstimator, FakeScenario
 from app.intake.types import IntakeEstimator
 from app.nutrition.engine import RuleBasedNutritionEngine
@@ -65,7 +63,7 @@ from app.nutrition.types import NutritionEngine
 from app.recommender.fake_generator import FakeRecommendationGenerator
 from app.recommender.fake_guideline import FakeGuidelineSearch
 from app.recommender.generator_types import RecommendationGenerator
-from app.recommender.guideline_types import GuidelineSearch
+from app.recommender.guideline_types import GuidelineSearch, GuidelineSearchError
 from app.services.fake_patient_data import FakePatientData
 from app.services.ports import PatientDataPort
 from app.services.runtime import AppRuntime
@@ -92,6 +90,15 @@ def _require_anthropic_key(settings: Settings, setting_label: str) -> str:
     stripped = "" if key is None else key.get_secret_value().strip()
     if not stripped:
         raise ConfigError(f"{setting_label} requires ANTHROPIC_API_KEY")
+    return stripped
+
+
+def _require_openai_key(settings: Settings, setting_label: str) -> str:
+    """`OPENAI_API_KEY`가 없거나 플레이스홀더(`your_...`)면 `ConfigError`를 던진다(#21)."""
+    key = settings.openai_api_key
+    stripped = "" if key is None else key.get_secret_value().strip()
+    if not stripped or "your_" in stripped:
+        raise ConfigError(f"{setting_label} requires OPENAI_API_KEY")
     return stripped
 
 
@@ -142,97 +149,104 @@ def build_claude_estimator(settings: Settings, *, image_root: Path) -> ClaudeInt
     )
 
 
-def _read_rag_env(name: str, default: str = "") -> str:
-    """환경 변수 우선, 없으면 `backend/.env`에서 RAG 전용 설정값을 읽는다."""
-    env_val = os.getenv(name)
-    if env_val is not None and env_val.strip():
-        return env_val.strip()
-    if BACKEND_ENV_FILE.exists():
-        val = dotenv_values(BACKEND_ENV_FILE).get(name)
-        if val and val.strip():
-            return val.strip()
-    return default
-
-
-def _build_chroma_search(_settings: Settings) -> GuidelineSearch:
+def _build_chroma_search(
+    settings: Settings, *, setting_label: str = "GUIDELINE_SEARCH=chroma"
+) -> GuidelineSearch:
     """`GUIDELINE_SEARCH=chroma` 선택 시에만 Chroma·OpenAI SDK와 색인을 지연 로드한다."""
-    from app.recommender.chroma_search import (
-        DEFAULT_EMBEDDING_MODEL,
-        DEFAULT_MIN_RELEVANCE_SCORE,
-        ChromaGuidelineSearch,
-        OpenAIEmbeddingBackend,
-    )
-    from app.recommender.rag_sources import DEFAULT_CHROMA_DIR
+    api_key = _require_openai_key(settings, setting_label)
+    from app.recommender.chroma_search import ChromaGuidelineSearch, OpenAIEmbeddingBackend
 
-    model = _read_rag_env("RAG_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
-    persist_dir = _read_rag_env("RAG_CHROMA_DIR", str(DEFAULT_CHROMA_DIR))
-    min_score = float(_read_rag_env("RAG_MIN_RELEVANCE_SCORE", str(DEFAULT_MIN_RELEVANCE_SCORE)))
-    api_key = _read_rag_env("OPENAI_API_KEY")
-    base_url = _read_rag_env("OPENAI_BASE_URL") or None
-    backend = OpenAIEmbeddingBackend(api_key=api_key, model=model, base_url=base_url)
-    return ChromaGuidelineSearch(
-        persist_dir=persist_dir,
-        embedding_backend=backend,
-        embedding_model=model,
-        min_relevance_score=min_score,
-    )
+    paths = rag_paths(settings)
+    base_url = settings.openai_base_url.strip() if settings.openai_base_url else None
+    try:
+        backend = OpenAIEmbeddingBackend(
+            api_key=api_key,
+            model=settings.rag_embedding_model,
+            base_url=base_url,
+        )
+        return ChromaGuidelineSearch(
+            persist_dir=paths.chroma_dir,
+            embedding_backend=backend,
+            embedding_model=settings.rag_embedding_model,
+            min_relevance_score=settings.rag_min_relevance_score,
+        )
+    except (ValueError, OSError, GuidelineSearchError) as exc:
+        raise ConfigError(f"{setting_label} 초기화 실패: {exc}") from exc
 
 
-def _build_bm25_search(_settings: Settings) -> GuidelineSearch:
+def _build_bm25_search(settings: Settings) -> GuidelineSearch:
     """`GUIDELINE_SEARCH=bm25` 선택 시에만 승인 원문에서 로컬 BM25 색인을 구성한다."""
     from app.recommender.bm25_search import Bm25GuidelineSearch
-    from app.recommender.rag_sources import DEFAULT_MANIFEST_PATH, DEFAULT_SOURCES_DIR
 
-    sources_dir = _read_rag_env("RAG_SOURCES_DIR", str(DEFAULT_SOURCES_DIR))
-    manifest_path = _read_rag_env("RAG_MANIFEST_PATH", str(DEFAULT_MANIFEST_PATH))
     try:
-        min_score = float(_read_rag_env("RAG_BM25_MIN_SCORE", "0.0"))
         return Bm25GuidelineSearch.from_sources_dir(
-            sources_dir,
-            manifest_path=manifest_path,
-            min_score=min_score,
+            settings.rag_sources_dir,
+            manifest_path=settings.rag_manifest_path,
+            min_score=settings.rag_bm25_min_score,
         )
     except (ValueError, OSError) as exc:
         raise ConfigError(f"GUIDELINE_SEARCH=bm25 초기화 실패: {exc}") from exc
 
 
-def _build_hybrid_search(settings: Settings) -> GuidelineSearch:
+def _build_hybrid_search(
+    settings: Settings, *, setting_label: str = "GUIDELINE_SEARCH=hybrid"
+) -> GuidelineSearch:
     """`GUIDELINE_SEARCH=hybrid` 선택 시에만 BM25 + Chroma RRF 하이브리드 검색기를 지연 로드한다."""
-    from app.recommender.hybrid_search import (
-        DEFAULT_CANDIDATE_K,
-        DEFAULT_RRF_K,
-        HybridGuidelineSearch,
-    )
+    from app.recommender.hybrid_search import HybridGuidelineSearch
 
-    candidate_k = int(_read_rag_env("RAG_HYBRID_CANDIDATE_K", str(DEFAULT_CANDIDATE_K)))
-    rrf_k = int(_read_rag_env("RAG_HYBRID_RRF_K", str(DEFAULT_RRF_K)))
+    bm25_search = _build_bm25_search(settings)
+    dense_search = _build_chroma_search(settings, setting_label=setting_label)
     return HybridGuidelineSearch(
-        bm25_search=_build_bm25_search(settings),
-        dense_search=_build_chroma_search(settings),
-        candidate_k=candidate_k,
-        rrf_k=rrf_k,
+        bm25_search=bm25_search,
+        dense_search=dense_search,
+        candidate_k=settings.rag_hybrid_candidate_k,
+        rrf_k=settings.rag_hybrid_rrf_k,
     )
 
 
 def _build_hybrid_rerank_search(settings: Settings) -> GuidelineSearch:
-    """`GUIDELINE_SEARCH=hybrid_rerank` 선택 시 하이브리드 + 로컬 ONNX BGE Reranker를 구성한다."""
-    from app.recommender.reranker import (
-        DEFAULT_BGE_ONNX_DIR,
-        DEFAULT_MAX_TOKENS,
-        DEFAULT_RERANK_CANDIDATES,
-        OnnxBgeReranker,
-        RerankedGuidelineSearch,
+    """`GUIDELINE_SEARCH=hybrid_rerank` 선택 시 하이브리드 + 로컬 ONNX BGE Reranker를 구성한다.
+
+    모델 파일이 없거나 SHA-256이 다르면 `ConfigError`로 기동을 차단한다(fail-closed, #31).
+    """
+    from app.recommender.reranker import OnnxBgeReranker, RerankedGuidelineSearch
+
+    base_search = _build_hybrid_search(settings, setting_label="GUIDELINE_SEARCH=hybrid_rerank")
+    reranker = OnnxBgeReranker(
+        model_dir=rag_paths(settings).rerank_model_dir,
+        max_tokens=settings.rag_rerank_max_tokens,
+    )
+    try:
+        reranker.verify_files()
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        raise ConfigError(f"GUIDELINE_SEARCH=hybrid_rerank 모델 검증 실패: {exc}") from exc
+
+    return RerankedGuidelineSearch(
+        base_search=base_search,
+        reranker=reranker,
+        rerank_top_n=settings.rag_rerank_top_n,
     )
 
-    model_dir = _read_rag_env("RAG_RERANK_MODEL_DIR", str(DEFAULT_BGE_ONNX_DIR))
-    max_tokens = int(_read_rag_env("RAG_RERANK_MAX_TOKENS", str(DEFAULT_MAX_TOKENS)))
-    top_n = int(_read_rag_env("RAG_RERANK_TOP_N", str(DEFAULT_RERANK_CANDIDATES)))
-    reranker = OnnxBgeReranker(model_dir=model_dir, max_tokens=max_tokens)
-    return RerankedGuidelineSearch(
-        base_search=_build_hybrid_search(settings),
-        reranker=reranker,
-        rerank_top_n=top_n,
-    )
+
+def _build_local_hybrid_search(settings: Settings) -> GuidelineSearch:
+    """`GUIDELINE_SEARCH=local_hybrid` 선택 시 v0.5.6 로컬 Parent-Child ONNX 검색기를 로드한다."""
+    from app.recommender.local_hybrid_search import LocalHybridGuidelineSearch
+
+    paths = rag_paths(settings)
+    try:
+        return LocalHybridGuidelineSearch(
+            persist_dir=paths.local_index_dir,
+            model_key=settings.rag_local_embedding_model,
+            models_dir=settings.rag_local_models_dir,
+            similarity_threshold=settings.rag_local_min_score,
+            candidate_k=settings.rag_local_candidate_k,
+            rrf_k=settings.rag_local_rrf_k,
+            child_fetch_mult=settings.rag_local_child_fetch_mult,
+            sources_dir=settings.rag_sources_dir,
+            manifest_path=settings.rag_manifest_path,
+        )
+    except (ValueError, OSError, GuidelineSearchError) as exc:
+        raise ConfigError(f"GUIDELINE_SEARCH=local_hybrid 초기화 실패: {exc}") from exc
 
 
 INTAKE_ESTIMATORS: dict[str, Callable[[Settings], IntakeEstimator]] = {
@@ -249,6 +263,7 @@ GUIDELINE_SEARCHES: dict[str, Callable[[Settings], GuidelineSearch]] = {
     "bm25": _build_bm25_search,
     "hybrid": _build_hybrid_search,
     "hybrid_rerank": _build_hybrid_rerank_search,
+    "local_hybrid": _build_local_hybrid_search,
 }
 
 

@@ -27,10 +27,11 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SOURCES_DIR = REPO_ROOT / "docs" / "research" / "rag-sources"
 DEFAULT_README_PATH = DEFAULT_SOURCES_DIR / "README.md"
 DEFAULT_MANIFEST_PATH = Path(__file__).resolve().parent / "source_manifest.json"
-DEFAULT_CHROMA_DIR = Path(__file__).resolve().parents[2] / "var" / "chroma_guidelines"
+DEFAULT_CHROMA_DIR = REPO_ROOT / "var" / "chroma_guidelines"
 
 EXTRACTOR_VERSION = "v2.2"
-SECTION_ID_VERSION = "v2.0"
+SECTION_ID_VERSION = "v2.1"
+SECTION_PREFIX_CHARS = 200
 
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -38,6 +39,20 @@ _VERIFIED_REC_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?:^|\n)\s*Recommendation\s+(\d{1,3})\b", re.IGNORECASE),
     re.compile(r"(?:^|\n)\s*(R\d{1,3})\s*[:.\-]\s+\S"),
 )
+
+
+def resolve_within_base(base_dir: Path, relative_path: str) -> Path:
+    """`relative_path`가 `base_dir` 바깥으로 벗어나지 않는지 검증해 실제 경로를 반환한다(#24)."""
+    base_resolved = base_dir.resolve()
+    raw_rel = Path(relative_path)
+    if raw_rel.is_absolute():
+        raise ValueError(f"절대 경로 아티팩트는 허용되지 않는다: {relative_path!r}")
+    candidate = (base_resolved / raw_rel).resolve()
+    try:
+        candidate.relative_to(base_resolved)
+    except ValueError as exc:
+        raise ValueError(f"원문 디렉터리 경로 탈출이 감지되었다: {relative_path!r}") from exc
+    return candidate
 
 
 @dataclass(frozen=True)
@@ -184,7 +199,21 @@ def _validate_bytes_magic(raw_bytes: bytes, expected_format: str) -> bool:
     if expected_format == "xml":
         if size <= 64:
             return False
-        return raw_bytes[:256].lstrip().startswith(b"<")
+        if b"\x00" in raw_bytes[:64]:
+            try:
+                decoded = raw_bytes.decode("utf-16")
+            except UnicodeDecodeError:
+                return False
+            stripped_txt = decoded[:256].lstrip("\ufeff \t\r\n")
+            if not stripped_txt.startswith("<"):
+                return False
+            return "<!entity" not in decoded.lower()
+        stripped = raw_bytes[:256].lstrip()
+        if not stripped.startswith(b"<"):
+            return False
+        if b"<!entity" in raw_bytes.lower():
+            return False
+        return True
     return False
 
 
@@ -211,12 +240,21 @@ def audit_source_manifest(
 
     for spec in artifacts:
         manifest_paths.add(spec.relative_path)
-        file_path = base / spec.relative_path
         in_readme = (spec.relative_path in readme_paths) if readme_paths else True
-        exists = file_path.exists()
         actual_sha: str | None = None
+        path_error: str | None = None
+        try:
+            file_path = resolve_within_base(base, spec.relative_path)
+            exists = file_path.exists()
+        except ValueError as exc:
+            file_path = base / spec.relative_path
+            exists = False
+            path_error = str(exc)
 
-        if not exists:
+        if path_error is not None:
+            status = "invalid_format"
+            detail = path_error
+        elif not exists:
             status = "missing_file"
             detail = f"원문 파일 누락: {spec.relative_path} (review_status={spec.review_status})"
         elif not _validate_file_magic(file_path, spec.format):
@@ -327,20 +365,32 @@ def chunk_text(text: str, *, chunk_size: int = 900, chunk_overlap: int = 180) ->
 
 
 def extract_verified_recommendation_no(text: str) -> str | None:
-    """원문 텍스트에 명시적으로 검증 가능한 권고 번호(예: Recommendation 20 → R20)만 추출한다.
+    """원문 텍스트 도입부(앞 200자)에 명시적으로 검증 가능한 권고 번호만 추출한다(#23).
 
-    원문에 없는 권고 번호는 절대 생성하지 않는다.
+    청크 말미에 다음 권고 헤더나 단순 교차참조(`see recommendation 34`)가 붙어
+    직전 권고 본문이 잘못 귀속되는 문제를 방지한다.
     """
-    for pat in _VERIFIED_REC_PATTERNS:
-        matches = pat.findall(text)
-        unique_nums: list[str] = []
-        for raw in matches:
-            norm = raw.upper() if raw.upper().startswith("R") else f"R{raw}"
-            if norm not in unique_nums:
-                unique_nums.append(norm)
-        # 한 청크 안에 단일 권고 번호가 명확히 존재할 때만 반환
-        if len(unique_nums) == 1:
-            return unique_nums[0]
+    head = text[:SECTION_PREFIX_CHARS]
+    if re.search(
+        r"\b(?:see|refer\s+to|according\s+to)\s+(?:also\s+)?recommendation\b",
+        head,
+        re.IGNORECASE,
+    ):
+        return None
+
+    def _collect_unique(segment: str) -> list[str]:
+        found: list[str] = []
+        for pat in _VERIFIED_REC_PATTERNS:
+            for raw in pat.findall(segment):
+                norm = raw.upper() if raw.upper().startswith("R") else f"R{raw}"
+                if norm not in found:
+                    found.append(norm)
+        return found
+
+    head_unique = _collect_unique(head)
+    full_unique = _collect_unique(text)
+    if len(head_unique) == 1 and head_unique == full_unique:
+        return head_unique[0]
     return None
 
 
@@ -568,7 +618,7 @@ def load_guideline_chunks(
             }
             continue
 
-        file_path = base / spec.relative_path
+        file_path = resolve_within_base(base, spec.relative_path)
         # TOCTOU 방지: 바이트를 단 1회만 읽고 해시 검증 후 동일 바이트 버퍼에서 파싱한다.
         raw_bytes = file_path.read_bytes()
         actual_sha = hashlib.sha256(raw_bytes).hexdigest()
